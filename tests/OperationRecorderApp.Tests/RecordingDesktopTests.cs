@@ -39,6 +39,7 @@ namespace OperationRecorderApp.Tests
             var observation = candidate.Observation;
             Assert.Equal(rows[0].GetProperty("operationContext").GetProperty("inputMs").GetInt64(), observation.OriginMs);
             Assert.Equal(next.GetProperty("inputMs").GetInt64(), observation.NextInputMs);
+            Assert.True(observation.MeasuredWaitMs.HasValue, JsonSerializer.Serialize(observation, WaitConditionEvaluator.Json));
             Assert.InRange(observation.MeasuredWaitMs ?? -1, 500, 3000);
             Assert.InRange(observation.TimeToInputMs ?? -1, 200, 5000);
             var definition = WaitConditionTests.Definition(candidate.Clause);
