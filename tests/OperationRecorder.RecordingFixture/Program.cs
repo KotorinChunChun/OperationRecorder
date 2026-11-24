@@ -51,6 +51,8 @@ internal static class Program
     sealed class FixtureForm : Form
     {
         readonly Button action = new() { Name = "fixtureAction", Text = "記録対象の操作", Location = new Point(30, 40), Size = new Size(230, 60) };
+        readonly ListBox waitList = new() { Name = "fixtureWaitList", Location = new Point(330, 40), Width = 230, Height = 100, Visible = false };
+        System.Windows.Forms.Timer? waitTimer;
         readonly TextBox input = new() { Name = "fixtureInput", Location = new Point(30, 145), Width = 230 };
         readonly TextBox password = new() { Name = "fixturePassword", Location = new Point(30, 210), Width = 230, UseSystemPasswordChar = true };
         readonly Panel drag = new() { Name = "fixtureDrag", Location = new Point(330, 40), Size = new Size(230, 100), BackColor = Color.LightBlue, TabStop = true };
@@ -77,6 +79,16 @@ internal static class Program
             Bounds = new Rectangle(Screen.PrimaryScreen!.WorkingArea.Location + new Size(40, 40), new Size(650, 440));
             BackColor = Color.FromArgb(246, 242, 220);
             Controls.AddRange(new Control[] { action, input, password, drag, wheel, state });
+            Controls.Add(waitList);
+            waitList.Items.Add("集計対象を選択");
+            waitList.SelectedIndexChanged += (_, _) =>
+            {
+                if (waitList.SelectedIndex < 0) return;
+                waitTimer?.Dispose();
+                waitTimer = new() { Interval = 740 };
+                waitTimer.Tick += (_, _) => { waitTimer.Stop(); action.Enabled = true; };
+                waitTimer.Start();
+            };
             Controls.Add(new Label { Text = "通常入力", AutoSize = true, Location = new Point(30, 120) });
             Controls.Add(new Label { Text = "password試験用", AutoSize = true, Location = new Point(30, 185) });
             action.Click += (_, _) =>
@@ -97,6 +109,7 @@ internal static class Program
                 foreach (var cover in covers) cover.Dispose();
                 replayTimer?.Dispose();
                 replayWindow?.Dispose();
+                waitTimer?.Dispose();
             };
         }
 
@@ -164,6 +177,14 @@ internal static class Program
 
         public object Command(string command)
         {
+            if (command == "wait-list")
+            {
+                action.Text = "確定";
+                action.Enabled = false;
+                waitList.Show();
+                waitList.BringToFront();
+            }
+            if (command == "wait-select") waitList.SelectedIndex = 0;
             if (command.StartsWith("replay-stage:", StringComparison.Ordinal)) StageReplay(command["replay-stage:".Length..]);
             if (command == "replay-ready-later") ScheduleReplayReady();
             if (command == "cover")
@@ -241,7 +262,10 @@ internal static class Program
                 snapshotChildHwnd = snapshotChild?.Handle.ToInt64() ?? 0, snapshotDialogOpen,
                 snapshotDialogResult = snapshotDialogResult.ToString(),
                 action = RectangleOf(action), input = RectangleOf(input), password = RectangleOf(password),
-                drag = RectangleOf(drag), wheel = RectangleOf(wheel), actions, lastKey, value = input.Text, passwordLength = password.Text.Length,
+                drag = RectangleOf(drag), wheel = RectangleOf(wheel), waitList = RectangleOf(waitList),
+                waitListItem = new { x = waitList.RectangleToScreen(waitList.ClientRectangle).X,
+                    y = waitList.RectangleToScreen(waitList.ClientRectangle).Y, width = waitList.ClientSize.Width, height = waitList.ItemHeight },
+                waitReady = action.Enabled, actions, lastKey, value = input.Text, passwordLength = password.Text.Length,
                 replayReady, earlyActions };
         }
 

@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -625,6 +626,7 @@ namespace OpRec
             var steps = new List<object>();
             var edits = LoadEdits(sessionDir);
             var narration = SessionTranscript.ByStep(sessionDir, events);
+            var waits = WaitConditionReport.Load(sessionDir, events);
             int n = 0;
             foreach (var e in events)
             {
@@ -648,6 +650,7 @@ namespace OpRec
                 var w32 = e["win32"] as JsonObject;
                 var inp = e["input"] as JsonObject;
                 var operationContext = e["operationContext"] as JsonObject;
+                waits.TryGetValue((long)Num(e["seq"]), out var wait);
 
                 object uiaModel = null;
                 if (uia != null)
@@ -686,8 +689,10 @@ namespace OpRec
                     { "screenHeadline", ScreenHeadline(e, headline, edited && ed["headline"] != null) },
                     { "actionSentence", action }, { "inputText", inputText }, { "body", body },
                     { "bodyWithoutNarration", bodyWithoutNarration }, { "startMs", Math.Max(0L, (long)Num(e["tMs"])) },
-                    { "operationContextText", OperationContextText(operationContext) },
+                    { "operationContextText", wait == null ? OperationContextText(operationContext) : null },
                     { "operationContextJson", operationContext?.ToJsonString() },
+                    { "waitConditionText", wait?.Statistics.UserText(wait.Definition) },
+                    { "waitConditionJson", wait == null ? null : JsonSerializer.Serialize(wait, WaitConditionEvaluator.Json) },
                     { "narration", spoken }, { "editedBody", Str(ed?["body"]) },
                     { "originalHeadline", originalHeadline }, { "originalBody", originalBody }, { "edited", edited },
                     { "uiElements", UiElements(uia) }, { "psrText", PsrText(e, inputLines0(e)) }, { "timeText", TimeText(Str(e["time"])) },

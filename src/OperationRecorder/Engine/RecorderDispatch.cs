@@ -22,6 +22,7 @@ namespace OpRec
                 }
                 else if (rawQ.IsCompleted) break;
 
+                try { ObservePendingWait(); } catch (Exception ex) { Log("待ち状態の観測に失敗: " + ex.Message); }
                 try { InputDebounce(); } catch { }
                 try { FlushWindowChanges(sw.ElapsedMilliseconds, false); } catch (Exception ex) { Log("画面変化の確定に失敗: " + ex.Message); }
             }
@@ -42,7 +43,7 @@ namespace OpRec
                 case RawType.MouseDown: OnMouseDown(r); break;
                 case RawType.MouseUp: OnMouseUp(r); break;
                 case RawType.KeyDown: OnKeyDown(r); break;
-                case RawType.Focus: ObserveContextState(r); OnFocus(r); break;
+                case RawType.Focus: ObserveContextState(r); ObservePendingWait(r); OnFocus(r); break;
                 case RawType.Undo: FlushWindowChanges(r.Ts, true); UndoLast(); break;
                 case RawType.Snapshot: OnSnapshot(r); break;
                 case RawType.Wheel: OnWheel(r); break;
@@ -50,9 +51,10 @@ namespace OpRec
                 case RawType.Foreground:
                 case RawType.WindowDestroy:
                     ObserveContextState(r);
+                    ObservePendingWait(r);
                     if (Rule(CaptureRules.WindowChange).Record) OnWindowChange(r);
                     break;
-                case RawType.TargetState: ObserveContextState(r); break;
+                case RawType.TargetState: ObserveContextState(r); ObservePendingWait(r); break;
             }
         }
 

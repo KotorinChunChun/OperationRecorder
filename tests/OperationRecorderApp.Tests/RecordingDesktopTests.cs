@@ -20,6 +20,67 @@ namespace OperationRecorderApp.Tests
     public sealed class RecordingDesktopTests
     {
         [Fact]
+        public void 一覧の選択から確定までの実測と確認済みの手順書を保存する()
+        {
+            using var test = new DesktopCase("wait-condition-list");
+            test.Fixture.Command("wait-list");
+            var recorder = test.Start(CaptureMode.Window);
+            test.Input.Click(test.Fixture.Rect("waitListItem"));
+            test.Wait(() => test.Fixture.Command("status").GetProperty("waitReady").GetBoolean(), "確定ボタンの有効化");
+            test.Delay(320);
+            test.Input.Click(test.Fixture.Rect("action"));
+            test.Wait(() => recorder.SavedCount == 2, "二つの入力の保存");
+            test.Stop();
+            var rows = ReadEvents(recorder.SessionDir);
+            var next = rows[1].GetProperty("operationContext");
+            var candidates = next.GetProperty("waitCandidates").Deserialize<RecordedWaitCandidate[]>(WaitConditionEvaluator.Json);
+            var candidate = Assert.Single(candidates, item => item.Clause.Target == item.NextTarget);
+            Assert.NotEqual(candidate.OriginTarget, candidate.NextTarget);
+            var observation = candidate.Observation;
+            Assert.Equal(rows[0].GetProperty("operationContext").GetProperty("inputMs").GetInt64(), observation.OriginMs);
+            Assert.Equal(next.GetProperty("inputMs").GetInt64(), observation.NextInputMs);
+            Assert.InRange(observation.MeasuredWaitMs ?? -1, 500, 3000);
+            Assert.InRange(observation.TimeToInputMs ?? -1, 200, 5000);
+            var definition = WaitConditionTests.Definition(candidate.Clause);
+            var review = new[] { new WaitConditionReview(rows[0].GetProperty("seq").GetInt64(), rows[1].GetProperty("seq").GetInt64(), definition) };
+            var options = new ReportGenerator.Options { SessionDir = recorder.SessionDir, Templates = ["user", "ai"],
+                TemplateDir = Path.Combine(AppContext.BaseDirectory, "templates") };
+            Assert.DoesNotContain("になるまで数秒待ちます", ReportGenerator.Render(options)[0].Value);
+            File.WriteAllText(Path.Combine(recorder.SessionDir, "wait-conditions.json"),
+                JsonSerializer.Serialize(review, WaitConditionEvaluator.Json));
+            var reports = ReportGenerator.Generate(options);
+            var user = File.ReadAllText(reports[0]);
+            Assert.Contains("「確定が有効」になるまで数秒待ちます", user);
+            Assert.Contains("クリック", user);
+            Assert.DoesNotContain("timeoutMs", user);
+            Assert.Contains("measuredWaitMs", File.ReadAllText(reports[1]));
+            test.Complete();
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task 所有ダイアログが閉じ親のボタンが使えることを実機判定する()
+        {
+            using var fixture = new FixtureProcess();
+            fixture.Command("window-open");
+            var before = NativeWaitSnapshot.Read(fixture.Hwnd, (uint)fixture.Pid, includeOwnedWindows: true);
+            Assert.True(before.Complete, before.Reason);
+            var dialog = Assert.Single(before.Nodes, node => node.Target.Role == WaitRole.OwnedWindow);
+            var action = Assert.Single(before.Nodes, node => node.Target.Role == WaitRole.Control &&
+                node.Target.ClassName.Contains(".BUTTON.", StringComparison.OrdinalIgnoreCase));
+            var condition = WaitConditionTests.Definition(new(dialog.Target, WaitRequirement.Closed),
+                new(action.Target, WaitRequirement.VisibleAndEnabled));
+            Assert.Equal(WaitState.Unmet, before.Evaluate(condition.All));
+            var pending = NativeWaitSnapshot.ObserveAsync(condition, fixture.Hwnd, (uint)fixture.Pid, 3000, 3000, includeOwnedWindows: true);
+            await System.Threading.Tasks.Task.Delay(320);
+            fixture.Command("window-close");
+            var result = await pending;
+            Assert.Equal(WaitStatus.Met, result.Status);
+            Assert.False(result.InitiallyMet);
+            Assert.NotNull(result.LastUnmetMs);
+            Assert.True(result.FirstMetMs > result.LastUnmetMs);
+        }
+
+        [Fact]
         public void 専用ボタンが有効になってから実クリックまでの時間を保存する()
         {
             using var test = new DesktopCase("observed-input-timing");

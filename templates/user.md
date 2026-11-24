@@ -64,6 +64,10 @@
 {{#each steps}}
 ## 手順 {{number}}.{{#if screenHeadline}} {{screenHeadline}}{{#endif}}
 
+{{#if waitConditionText}}
+{{waitConditionText}}
+
+{{#endif}}
 {{#if body}}
 {{body}}
 

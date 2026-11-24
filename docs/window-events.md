@@ -62,3 +62,5 @@
 Windowsの[SetWinEventHook](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook)で、[前面変更・表示・破棄の通知](https://learn.microsoft.com/en-us/windows/win32/winauto/event-constants)を受け取る。コールバックで重い処理をせず、振り分け側で対象判定・情報取得・記録を行う。
 
 CLIでの検証方法は[テスト手順](testing.md)を参照。専用fixture試験ではWinEventの実通知を受け取ることを確認する。タスクバーやAlt+Tabの実入力と、外部アプリごとの動作は別に確認する。
+
+手動記録から待ち条件を確認し、手順書へ反映する手順と読み取り専用の判定契約は[待ち条件](wait-conditions.md)を参照。

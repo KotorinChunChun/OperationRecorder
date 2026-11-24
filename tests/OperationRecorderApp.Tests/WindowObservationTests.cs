@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using OpRec;
@@ -12,6 +13,62 @@ namespace OperationRecorderApp.Tests
     [Collection("管理画面の隔離設定")]
     public class WindowObservationTests
     {
+        [Fact, Trait("Category", "Desktop")]
+        public void 専用フォームの一覧選択で観測した状態と待ち時間を手順書に出力する()
+        {
+            if (Environment.GetEnvironmentVariable("OPREC_PASSIVE_WINDOW_TESTS") != "1")
+                throw new InvalidOperationException("DESKTOP_BLOCKED: OPREC_PASSIVE_WINDOW_TESTS=1の専用fixture環境が必要です。");
+            using var fixture = new RecordingDesktopTests.FixtureProcess();
+            fixture.Command("wait-list");
+            var clock = Stopwatch.StartNew();
+            var snapshot = NativeWaitSnapshot.Read(fixture.Hwnd, (uint)fixture.Pid);
+            Assert.True(snapshot.Complete, snapshot.Reason);
+            var list = Assert.Single(snapshot.Nodes, node => node.Target.ClassName.Contains(".LISTBOX.", StringComparison.OrdinalIgnoreCase));
+            var button = Assert.Single(snapshot.Nodes, node => node.Target.ClassName.Contains(".BUTTON.", StringComparison.OrdinalIgnoreCase));
+            Assert.False(button.Enabled);
+            var interval = new RecordedWaitInterval(0, clock.ElapsedMilliseconds, snapshot, list.Instance);
+            fixture.Command("wait-select");
+            Wait(() =>
+            {
+                var next = NativeWaitSnapshot.Read(fixture.Hwnd, (uint)fixture.Pid);
+                interval.Observe(clock.ElapsedMilliseconds, next);
+                return next.Complete && next.Nodes.Any(node => node.Instance == button.Instance && node.Enabled);
+            });
+
+            Thread.Sleep(320);
+            long input = clock.ElapsedMilliseconds;
+            fixture.Command("action");
+            var candidate = Assert.Single(interval.Finish(input, button.Instance, true), item => item.Clause.Target == button.Target);
+            Assert.InRange(candidate.Observation.MeasuredWaitMs ?? -1, 500, 3000);
+            Assert.InRange(candidate.Observation.TimeToInputMs ?? -1, 300, 2000);
+            var output = Environment.GetEnvironmentVariable("OPREC_RECORDING_ARTIFACTS") ??
+                throw new InvalidOperationException("OPREC_RECORDING_ARTIFACTSを指定してください。");
+            var session = Path.Combine(output, "wait-condition-fixture-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(session);
+            File.WriteAllText(Path.Combine(session, "session.json"), """{"caption":"待ち条件の専用フォーム","description":"専用フォーム内で操作し、Win32の状態を記録した検証"}""");
+            JsonObject Operation(int seq, string name, long time) => new()
+            {
+                ["seq"] = seq, ["kind"] = "click", ["button"] = "left", ["tMs"] = time,
+                ["window"] = new JsonObject { ["title"] = "待ち条件の専用フォーム" },
+                ["uia"] = new JsonObject { ["name"] = name, ["controlType"] = "ControlType.Button" },
+                ["operationContext"] = new JsonObject { ["inputMs"] = time }
+            };
+            var first = Operation(1, "集計対象", 0);
+            var second = Operation(2, "確定", input);
+            second["operationContext"]["waitCandidates"] = JsonSerializer.SerializeToNode(new[] { candidate }, WaitConditionEvaluator.Json);
+            File.WriteAllLines(Path.Combine(session, "events.jsonl"), new[] { first.ToJsonString(), second.ToJsonString() });
+            var definition = WaitConditionTests.Definition(candidate.Clause);
+            File.WriteAllText(Path.Combine(session, "wait-conditions.json"), JsonSerializer.Serialize(
+                new[] { new WaitConditionReview(1, 2, definition) }, WaitConditionEvaluator.Json));
+            var reports = ReportGenerator.Generate(new ReportGenerator.Options { SessionDir = session, Templates = ["user", "ai"],
+                TemplateDir = Path.Combine(AppContext.BaseDirectory, "templates") });
+            var user = File.ReadAllText(reports[0]);
+            Assert.Contains("「確定が有効」になるまで数秒待ちます", user);
+            Assert.Contains("クリック", user);
+            Assert.DoesNotContain("timeoutMs", user);
+            Assert.Contains("measuredWaitMs", File.ReadAllText(reports[1]));
+        }
+
         [Theory, Trait("Category", "Desktop")]
         [InlineData(CaptureMode.App, 3, true)]
         [InlineData(CaptureMode.Window, 1, false)]

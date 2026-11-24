@@ -55,7 +55,10 @@ namespace OpRec
         {
             var state = raw.InputState;
             if (state?.Control is { } control && control.Handle != expectedControl) state = state with { Control = null };
-            return contextTracker.RecordInput(raw.Ts, state, root, WinUtil.PidOf(root));
+            uint pid = WinUtil.PidOf(root);
+            var result = contextTracker.RecordInput(raw.Ts, state, root, pid);
+            RecordWaitCandidates(result, raw, root, expectedControl, pid);
+            return result;
         }
     }
 }

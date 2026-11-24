@@ -103,6 +103,9 @@ time: {{q time}}
 {{#if operationContextJson}}
 operationContext: {{operationContextJson}}
 {{#endif}}
+{{#if waitConditionJson}}
+waitCondition: {{waitConditionJson}}
+{{#endif}}
 {{#if window}}
 window:
   title: {{q window.title}}

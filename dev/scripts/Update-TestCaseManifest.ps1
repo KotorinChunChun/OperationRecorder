@@ -57,7 +57,7 @@ $classFeature = @{
     PasswordLayoutRectangleTests='F-EVIDENCE'; WindowGraphRevisionSourceTests='F-EVIDENCE'
     ExternalEvidenceSessionTests = 'F-EVIDENCE'; ExternalEvidenceProcessTests = 'F-EVIDENCE'
     ExternalEvidencePowerShellTests = 'F-EVIDENCE'; ExternalEvidenceCompatibilityTests = 'F-EVIDENCE'; ExternalEvidenceNativeTests = 'F-EVIDENCE'
-    WindowChangeTests = 'F-WINDOW'; WindowObservationTests = 'F-WINDOW'
+    WindowChangeTests = 'F-WINDOW'; WindowObservationTests = 'F-WINDOW'; WaitConditionTests = 'F-WINDOW'
     AppSettingsTests = 'F-SETTINGS'; TargetSettingsTests = 'F-SETTINGS'; TargetRulesTests = 'F-TARGET'
     CaptureRulesTests = 'F-INPUT'; WheelRulesTests = 'F-INPUT'; ImageCompareTests = 'F-INPUT'
     HotkeyTests = 'F-HOTKEY'; UiTextsTests = 'F-HOTKEY'; OverlayProximityTests = 'F-OVERLAY'
