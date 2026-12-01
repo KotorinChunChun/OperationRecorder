@@ -51,7 +51,13 @@ namespace OperationRecorderApp.Tests
             var status = first.Request("status");
             Assert.True(status["ready"].GetValue<bool>());
             Assert.Equal(first.Process.Id, status["pid"].GetValue<int>());
-            Assert.Equal(typeof(AutomationInstance).Assembly.GetName().Version!.ToString(3), status["version"].GetValue<string>());
+            var declaration = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tool.json")));
+            var version = declaration["version"].GetValue<string>();
+            Assert.Equal("operation-recorder", declaration["id"].GetValue<string>());
+            Assert.Equal("KotorinToys.OperationRecorder", declaration["appId"].GetValue<string>());
+            Assert.Equal(version, status["version"].GetValue<string>());
+            var fileVersion = FileVersionInfo.GetVersionInfo(first.Process.MainModule.FileName);
+            Assert.Equal(Version.Parse(version + (version.Split('.').Length == 3 ? ".0" : "")), Version.Parse(fileVersion.FileVersion));
             Assert.Equal("refused", first.Request("stop", second.Process.Id)["result"].GetValue<string>());
             Assert.False(first.Process.HasExited); Assert.False(second.Process.HasExited);
             Assert.Equal("unsupported", first.Request("unknown")["result"].GetValue<string>());
@@ -61,6 +67,7 @@ namespace OperationRecorderApp.Tests
             Assert.Equal(first.Process.Id, first.Request("status")["pid"].GetValue<int>());
             Assert.Equal("completed", first.Request("show", first.Process.Id)["result"].GetValue<string>());
             Assert.True(SpinWait.SpinUntil(() => { first.Process.Refresh(); return first.Process.MainWindowHandle != IntPtr.Zero; }, 5000));
+            Assert.Equal("OperationRecorder - ver " + version, first.Process.MainWindowTitle);
             Assert.Equal("accepted", first.Request("stop", first.Process.Id)["result"].GetValue<string>());
             Assert.True(first.Process.WaitForExit(10000)); Assert.Equal(0, first.Process.ExitCode);
             Assert.False(second.Process.HasExited);

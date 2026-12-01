@@ -3,7 +3,6 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Diagnostics;
 using System.IO;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -54,7 +53,7 @@ public static class EvidenceFiles
         if (protectedVideo != null) AtomicBytes(Path.Combine(work.Directory, "frame.mp4"), protectedVideo);
         var commit = new EvidenceCommit(1, work.SessionId, work.StepId, work.StepToken, work.Phase, capturedAt, DateTimeOffset.UtcNow,
             timelineOffsetMs ?? (long)(capturedAt - work.SessionStartedUtc).TotalMilliseconds,
-            assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0],
+            AppVersion.Current,
             HashFile(string.IsNullOrEmpty(assembly.Location) ? Environment.ProcessPath : assembly.Location), Hash(protectedPng), Hash(uiBytes), protectedVideo == null ? null : Hash(protectedVideo),
             work.GroupPlan == null ? null : HashFile(Path.Combine(work.Directory,"group.json")));
         string path = Path.Combine(work.Directory, "commit.json"); AtomicJson(path, commit); return path;

@@ -33,4 +33,14 @@ pwsh -File <出力された隔離ソース>\dev\scripts\build-installers.ps1 -Pr
 
 親の公開`config/tools.json`へ版・公開状態とリポジトリURLを反映します。「公開情報一覧の更新」Actionsを実行し、release-indexブランチに対象タグ・資産が掲載されたことを確認します。タグ・公開日・インストーラーURL・容量・SHA-256は本体が一覧と製品別台帳から照合します。本体の「状態を更新」後、OperationRecorderを選択すると「インストール」または「アップデート」が利用できます。公開情報のキャッシュは最大5分残る場合があります。カタログ更新と子の公開だけで、本体の実行バイナリーを自動的に更新することはありません。
 
+## 訂正版
+
+軽微な修正や配布物の作り直しには、[KotorinToysの訂正公開手順](https://github.com/KotorinChunChun/KotorinToys/blob/main/docs/development/corrected-releases.md)を使います。訂正元の `vX.Y.Z` ブランチを維持し、最初の訂正は `vX.Y.Z.1` とします。次の訂正は直前に公開した第4成分に1を加えます。公開前のやり直しでは同じ番号を使い、一度公開した番号は取り下げ後も再利用しません。
+
+- 訂正する版を `src/OperationRecorder/OperationRecorderApp.csproj` と `tool.json` に入れ、タグ、EXE、画面タイトル、管理IPC、Innoの導入登録、セットアップ名、配布台帳がすべて同じ4成分を返すことを確認します。初回版は3成分のままです。版別の要求・計画・報告と試験台帳は対象版の `dev/history/vX.Y.Z.N/` へ記録します。必要に応じて `dev/scripts/Update-TestCaseManifest.ps1` で試験台帳を生成します。
+- 配布形式と製品ID `KotorinToys.OperationRecorder` を引き継ぎます。新規導入と旧版からの上書きで、導入済み版の検出、管理起動・停止、設定と記録の保持を確認します。実際のインストーラーの署名状態とSHA-256を検証します。署名する場合は発行元と時刻印を確認し、署名後のファイルでハッシュを確定します。
+- 4成分対応済みのKotorinToysが利用者に届いた後、直前のRelease本文と通常版・開発版の区分を控えます。旧Releaseを先に取り下げ、旧タグを保持します。親の `config/withdrawn-releases.json` に対象タグと配布区分を記録し、公開索引から旧版が消えたことを確認します。
+- 旧版の配布区分を引き継ぎ、訂正後の仕様と資産名で本文を整えます。[共通リリースノート](https://github.com/KotorinChunChun/KotorinToys/blob/main/docs/development/release-notes-template.md)に沿ってEdge向けダウンロード手順を入れ、親の `publish-releases.ps1` に `-CorrectionNotes` で本文を渡します。公開した資産を匿名取得して照合し、更新した公開索引と本体で訂正版が選ばれることを確認します。
+
+
 配布の結果は子の`dev/history/vX.Y.Z/vX.Y.Z-imp.md`と、親の対象版報告へ残します。生ログや配布物はGitに登録しません。

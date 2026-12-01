@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
 
@@ -143,7 +142,7 @@ namespace OperationRecorderApp
             p.Controls.Add(btnElevate);
 
             p.Controls.Add(Caption("このツールについて", true));
-            p.Controls.Add(WideNote("操作記録ツール " + Assembly.GetExecutingAssembly().GetName().Version + "\n" +
+            p.Controls.Add(WideNote("操作記録ツール " + AppVersion.Current + "\n" +
                 "プログラムの場所: " + AppContext.BaseDirectory + "\n設定の保存先: " + AppSettings.SettingsDir));
 
             UpdateShortcutStatus();

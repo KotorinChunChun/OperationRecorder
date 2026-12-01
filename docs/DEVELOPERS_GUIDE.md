@@ -18,7 +18,7 @@ Windows 11 x64と.NET 10 SDKを使用する。OperationRecorderは親KotorinToys
 | `dev/scripts/` | ビルド、試験、ケース台帳更新など開発用の処理 |
 | `dev/history/vX.Y.Z/` | 版別の要求・計画・報告。進行中も完了後も同じ場所 |
 | `artifacts/` | Git対象外のbin/objと検証用出力。`Directory.Build.props`で集約 |
-| `release/<実行識別子>/` | 単体ZIP生成時の出力。公開操作とは別で、前回生成物を上書きしない |
+| `dev/history/v<製品版>/logs/portable-<実行識別子>/` | 単体ZIP生成時の出力。公開操作とは別で、前回生成物を上書きしない |
 
 C#は各プロジェクト配下のSDK標準Compile規則で取り込む。記録エンジンを外部スキルから読む`SkillDir`は廃止し、`src/OperationRecorder/Engine`を唯一の正本とする。名前空間とEXE名は維持する。
 
@@ -51,7 +51,7 @@ pwsh -NoProfile -File .\dev\scripts\Build-OperationRecorder.ps1
 pwsh -NoProfile -File .\dev\scripts\Build-OperationRecorder.ps1 -SkipTests
 ```
 
-単体ZIPの出力は`release/<実行識別子>/`。正式インストーラーは親の共通スクリプトで作る。[リリース手順](release.md)に従い、生成・公開・本PCへの導入をそれぞれ区別する。
+単体ZIPの出力は`dev/history/v<製品版>/logs/portable-<実行識別子>/`。正式インストーラーは親の共通スクリプトで作る。[リリース手順](release.md)に従い、生成・公開・本PCへの導入をそれぞれ区別する。
 
 配布物にはEXEのほか`templates/`、`scripts/`、`config/`、`Assets/app.ico`、`docs/`等を明示して取り込む。アプリ内マニュアルと既存リンクのため、`docs/USERS_GUIDE.md`から`MANUAL.md`と`operation-recorder/MANUAL.md`もビルド時に生成する。編集する正本は`docs/USERS_GUIDE.md`だけにする。
 
