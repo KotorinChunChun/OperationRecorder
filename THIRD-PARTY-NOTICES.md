@@ -1,5 +1,9 @@
 # 第三者ソフトウェアの配布通知
 
+## 任意導入のHaas-ja-v1.5
+
+「モデルを導入」でThird Intelligenceの[Haas-ja-v1.5-ONNX](https://huggingface.co/third-intelligence/Haas-ja-v1.5-ONNX/tree/c456bae7792f550169e40c6141ce311f112795c7)のINT8音声認識用ファイルと、[Haas-ASRのONNXランナー](https://github.com/third-intelligence/Haas-ASR/tree/b4c7a4febb51c91ca8ec9d11e1851ae61022866c/ondevice)を取得します。両者はApache License 2.0です。[ライセンス原文](https://github.com/third-intelligence/Haas-ASR/blob/b4c7a4febb51c91ca8ec9d11e1851ae61022866c/LICENSE)は専用環境の `venv/Lib/site-packages/ondevice/LICENSE` に保存されます。実行時は専用環境のONNX RuntimeとNumPyを使います。
+
 ## Windows SDK for .NET / C#/WinRT runtime
 
 WGCのWinRT投影に.NET SDKが解決するMicrosoft.Windows.SDK.NET.Refを使用します。今回の検証で解決された版は10.0.19041.57です。出力にはMicrosoft.Windows.SDK.NET.dllとWinRT.Runtime.dllが含まれます。パッケージnuspecの著作権表示は© Microsoft Corporation. All rights reserved.、ライセンス参照は https://aka.ms/WinSDKLicenseURL です。SDK由来の依存を独自コードのMITライセンスと混同しません。

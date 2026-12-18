@@ -446,7 +446,7 @@ Wordで編集する場合は「DOCX で出力」を使えます。
 |---|---|
 | 文字起こししない（初期値） | 追加の設定は不要です。以前の版でPythonとローカルモデルを設定済みの場合は、Whisperを引き継ぎます。 |
 | Whisper（ローカル） | 利用するPython環境に `python -m pip install faster-whisper` で導入します。「文字起こし用のPython」にその環境の `python.exe`、「ローカルモデルのフォルダー」に `model.bin` を含むCTranslate2版Whisperモデルを指定します。[faster-whisper](https://github.com/SYSTRAN/faster-whisper) |
-| Haas（ローカル） | 利用するPython環境に `python -m pip install sherpa-onnx numpy` で導入します。Pythonの実行ファイルと、`encoder.onnx`、`decoder.onnx`、`joiner.onnx`、`tokens.txt` を含むsherpa-onnx対応のHaasモデルフォルダーを指定します。[Haas-ASR](https://github.com/third-intelligence/Haas-ASR)・[対応ONNXモデルの例](https://huggingface.co/oboroge0/Haas-ja-v1.0-onnx) |
+| Haas（ローカル） | 「モデルを導入」で[公式Haas-ja-v1.5のONNX INT8版](https://huggingface.co/third-intelligence/Haas-ja-v1.5-ONNX)と[Haas-ASR](https://github.com/third-intelligence/Haas-ASR/tree/b4c7a4febb51c91ca8ec9d11e1851ae61022866c/ondevice/onnx)の専用環境を用意します。CPUで日本語の説明を認識します。旧sherpa-onnx版を手動で使う場合は、従来のPythonと `decoder.onnx`、`joiner.onnx`、`encoder.onnx`、`tokens.txt` があるフォルダーを参照してください。 |
 | 互換サーバー | OpenAI互換の `/v1/audio/transcriptions` に接続します。例として同じPCで動く speech.cpp なら `http://127.0.0.1:8080`、whisper.cpp のネイティブAPIなら `http://127.0.0.1:8080/inference` を指定します。別PCの接続先はHTTPSを使用します。サーバーから指定されている場合はモデルIDとAPIキーを入力します。[speech.cppのAPI仕様](https://github.com/nyosegawa/speech.cpp/blob/main/docs/server.md)・[whisper.cppのサーバー仕様](https://github.com/ggml-org/whisper.cpp/tree/master/examples/server) |
 | TranscriptionServer | このPCの既定URLは `http://127.0.0.1:8769` です。モデルID欄が空なら、サーバーに導入済みで利用可能なローカル文字起こしモデルを選びます。指定する場合は `whisper/small` のようなサーバーの一覧にある完全なIDを入力します。local・lan認証の一時トークンは自動取得します。Bearer認証を構成した場合は専用の接続キーを保存してください。 |
 | OpenAI GPT | OpenAIのAPIキーを保存します。既定の `gpt-4o-transcribe-diarize` と `whisper-1` では応答の区間時刻を使用します。モデルID欄で `gpt-4o-transcribe` などの文字起こしモデルに変更できます。[OpenAIの文字起こしAPI](https://developers.openai.com/api/docs/guides/speech-to-text) |
@@ -456,6 +456,10 @@ Wordで編集する場合は「DOCX で出力」を使えます。
 WhisperまたはHaasで「モデルを導入」を押すと、OperationRecorder用のPython環境とモデルがダウンロードされ、そのパスが選択されます。Windows x64とインターネット接続が必要です。初回導入ではモデルの大きさに応じて時間と空き容量が必要です。「導入したモデルを削除」でOperationRecorderが置いたファイルを削除できます。外部のPythonやモデルを使用する場合は「参照…」で変更できます。
 
 サーバーまたはAPIを選ぶと、文字起こし時にマイク音声が指定先へ送られます。リアルタイムを有効にした場合は録音中から送信を始めます。キーは「記録対象」で入力して「キーを保存」を押します。WindowsのDPAPIで現在のユーザー向けに暗号化して保管し、接続先を変えた場合はその接続先のキーを登録します。「キーを削除」で選択中のサービスまたはサーバーのキーを消去できます。WindowsアカウントやPCを移行した場合はキーを登録し直してください。
+
+Haas-ja-v1.5は設定フォルダーの `local-models/Haas-ja-v1.5` に導入します。設定の `HaasStorageDirectory` に専用のローカルフォルダーを指定すると、その下の同じ相対位置を使います。旧版の `local-models/Haas` は別に保持します。新しい環境の導入後、アプリ起動時にHaasの両欄が空か旧自動導入先の組であれば新しいパスを使います。手動指定の場合は「モデルを導入」で新しい環境を選べます。「導入したモデルを削除」の対象は現在の自動導入先です。
+
+TranscriptionServerで `haas/haas-ja-v1.0` を設定している場合、サーバーが導入済みかつ利用可能な `haas/haas-ja-v1.5` を返せば認識時にそちらを使います。旧版だけが使える接続先では従来のIDを使います。
 
 Haasの区間時刻は発話前後の音量から求めた目安です。Geminiの区間時刻はモデルが推定します。互換サーバーやOpenAIから本文だけが返った場合は、送信した音声区間の開始時刻に対応付けます。説明が意図した手順に入ったか確認し、必要に応じて本文を編集してください。
 

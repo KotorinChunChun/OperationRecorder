@@ -53,6 +53,8 @@ namespace OperationRecorderApp
                 .ToArray();
             if (requestedModel != null)
             {
+                if (requestedModel == "haas/haas-ja-v1.0" && localModels.Contains("haas/haas-ja-v1.5", StringComparer.Ordinal))
+                    return (key, "haas/haas-ja-v1.5");
                 if (!localModels.Contains(requestedModel, StringComparer.Ordinal))
                     throw new IOException("指定したモデルはTranscriptionServerで利用できません。モデルID（engine/model）と導入状態を確認してください。");
                 return (key, requestedModel);

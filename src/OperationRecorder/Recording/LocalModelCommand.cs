@@ -20,7 +20,9 @@ namespace OperationRecorderApp
             try
             {
                 string directory = args.Length == 5 ? Path.GetFullPath(args[4]) : AppSettings.SettingsDir;
-                var installer = new LocalTranscriptionInstaller(directory);
+                string storage = args.Length == 3 && provider == TranscriptionProvider.Haas
+                    ? AppSettings.Load().HaasStorageDirectory : null;
+                var installer = new LocalTranscriptionInstaller(directory, storage);
                 if (args[1] == "install")
                 {
                     using var cancellation = new CancellationTokenSource(TimeSpan.FromHours(1));

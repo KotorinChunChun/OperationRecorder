@@ -52,7 +52,7 @@ namespace OperationRecorderApp
             var cancel = new Button { Text = "中止", AutoSize = true, Visible = false };
             var modelStatus = TranscriptionLabel("");
             var installRow = Row(install, delete, cancel);
-            var installer = new LocalTranscriptionInstaller(AppSettings.SettingsDir);
+            var installer = new LocalTranscriptionInstaller(AppSettings.SettingsDir, settings.HaasStorageDirectory);
             CancellationTokenSource installing = null;
             var endpointRow = TranscriptionTextRow("互換サーバーのURL", settings.TranscriptionServerUrl, out transcriptionEndpoint);
             var serverModelRow = TranscriptionTextRow("モデルID（任意）", settings.TranscriptionServerModel, out transcriptionServerModel);
@@ -99,8 +99,8 @@ namespace OperationRecorderApp
                 bool local = provider is TranscriptionProvider.Whisper or TranscriptionProvider.Haas;
                 installRow.Visible = modelStatus.Visible = local;
                 realtimeTranscription.Enabled = provider != TranscriptionProvider.None;
-                modelStatus.Text = local && installer.Installed(provider) ? "導入済み" : "";
                 delete.Enabled = local && installer.Installed(provider);
+                modelStatus.Text = delete.Enabled ? (provider == TranscriptionProvider.Haas ? "v1.5 導入済み" : "導入済み") : "";
                 endpointRow.Visible = serverModelRow.Visible = provider == TranscriptionProvider.Compatible;
                 kotorinEndpointRow.Visible = kotorinModelRow.Visible = provider == TranscriptionProvider.TranscriptionServer;
                 openAIModelRow.Visible = provider == TranscriptionProvider.OpenAI;

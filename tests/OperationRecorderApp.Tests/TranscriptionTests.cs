@@ -46,6 +46,73 @@ namespace OperationRecorderApp.Tests
         }
 
         [Fact]
+        public void Haasの専用保存先を選んでも旧環境とWhisperを保持する()
+        {
+            var storage = Path.Combine(session.Root, "音声", "OperationRecorder");
+            var installer = new LocalTranscriptionInstaller(session.Root, storage);
+            var oldRoot = Path.Combine(session.Root, "local-models", "Haas");
+            Directory.CreateDirectory(oldRoot);
+            var oldModel = Path.Combine(oldRoot, "model");
+            var oldPython = Path.Combine(oldRoot, "venv", "Scripts", "python.exe");
+            File.WriteAllText(Path.Combine(oldRoot, ".operation-recorder-model"), "Haas");
+            var settings = new AppSettings
+            {
+                NarrationProvider = "Whisper", TranscriptionModel = "whisper", TranscriptionPython = "python",
+                HaasModel = oldModel, HaasPython = oldPython, HaasStorageDirectory = storage,
+            };
+            var paths = installer.Paths(TranscriptionProvider.Haas);
+            Assert.Equal(Path.Combine(storage, "local-models", "Haas-ja-v1.5", "model"), paths.Model);
+            Assert.Equal(Path.Combine(session.Root, "local-models", "Whisper", "model"), installer.Paths(TranscriptionProvider.Whisper).Model);
+            string managed = Path.GetDirectoryName(paths.Model);
+            Directory.CreateDirectory(managed);
+            Assert.Throws<IOException>(() => installer.Remove(TranscriptionProvider.Haas));
+            File.WriteAllText(Path.Combine(managed, ".operation-recorder-model"), "Haas");
+            installer.ResolveHaas(settings);
+            Assert.Equal(oldModel, settings.HaasModel);
+            Assert.Equal(oldPython, settings.HaasPython);
+            installer.Remove(TranscriptionProvider.Haas);
+            Assert.True(File.Exists(Path.Combine(oldRoot, ".operation-recorder-model")));
+            Assert.False(Directory.Exists(managed));
+            Assert.Equal(TranscriptionProvider.Whisper, TranscriptionSettings.SelectedProvider(settings));
+            Assert.Equal(storage, AppSettings.FromJson(settings.ToJson()).HaasStorageDirectory);
+            foreach (string invalid in new[] { "relative", @"\\server\share" })
+            {
+                var unsafeInstaller = new LocalTranscriptionInstaller(session.Root, invalid);
+                Assert.False(unsafeInstaller.Installed(TranscriptionProvider.Haas));
+                Assert.Throws<ArgumentException>(() => unsafeInstaller.Remove(TranscriptionProvider.Haas));
+            }
+        }
+
+        [Theory]
+        [InlineData("haas/haas-ja-v1.0", true, "haas/haas-ja-v1.5")]
+        [InlineData("haas/haas-ja-v1.0", false, "haas/haas-ja-v1.0")]
+        [InlineData("whisper/base", true, "whisper/base")]
+        [InlineData(null, true, "whisper/base")]
+        public async Task サーバーの旧Haas指定だけを利用可能な新版へ切り替える(string requested, bool installed, string expected)
+        {
+            using var client = new HttpClient(new Stub(request =>
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                if (request.RequestUri.AbsolutePath == "/api/health")
+                    return Task.FromResult(Json("""{"appId":"meeting-transcriber","protocolVersion":3,"serverVersion":"0.1.23","capabilities":{"openaiAudio":true},"ready":true,"acceptingJobs":true,"authMode":"local","token":"test"}"""));
+                var rows = new JsonArray();
+                foreach (string id in new[] { "whisper/base", "haas/haas-ja-v1.0", "haas/haas-ja-v1.5" })
+                    rows.Add(new JsonObject
+                    {
+                        ["id"] = id, ["x_meeting"] = new JsonObject
+                        {
+                            ["task"] = "transcription", ["available"] = true,
+                            ["modelInstalled"] = installed || id != "haas/haas-ja-v1.5",
+                        },
+                    });
+                return Task.FromResult(Json(new JsonObject { ["data"] = rows }.ToJsonString()));
+            }));
+            var result = await TranscriptionServerConnection.Prepare(client, new Uri("http://127.0.0.1:8769"),
+                null, requested, CancellationToken.None);
+            Assert.Equal(expected, result.Model);
+        }
+
+        [Fact]
         public void 録音中に先行区間を処理し停止時に最後の区間を一度だけ保存する()
         {
             string wav = Path.Combine(session.Dir, "narration.wav");

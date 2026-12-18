@@ -51,6 +51,7 @@ namespace OperationRecorderApp
         public string TranscriptionModel { get; set; } = "";
         public string HaasPython { get; set; }
         public string HaasModel { get; set; }
+        public string HaasStorageDirectory { get; set; }
         public bool RealtimeTranscription { get; set; }
         public string NarrationProvider { get; set; }
         public string TranscriptionServerUrl { get; set; } = "";
@@ -127,6 +128,7 @@ namespace OperationRecorderApp
             string json = null;
             try { if (File.Exists(SettingsPath)) json = File.ReadAllText(SettingsPath, Encoding.UTF8); } catch { }
             var settings = FromJson(json);
+            new LocalTranscriptionInstaller(SettingsDir, settings.HaasStorageDirectory).ResolveHaas(settings);
             // 試験用指定では既存の記録や利用者のショートカットへ触れない。
             if (SettingsDirectoryOverride != null)
             {

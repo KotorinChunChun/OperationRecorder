@@ -69,16 +69,24 @@ namespace OperationRecorderApp
         {
             if (string.IsNullOrEmpty(options.Python) || !Path.IsPathFullyQualified(options.Python) || !File.Exists(options.Python))
                 throw new InvalidOperationException("「記録対象」で文字起こし用のPythonを指定してください。");
-            string[] requiredFiles = options.Provider == TranscriptionProvider.Haas
-                ? ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"] : ["model.bin"];
-            if (string.IsNullOrEmpty(options.LocalModel) || !Path.IsPathFullyQualified(options.LocalModel) ||
-                Array.Exists(requiredFiles, file => !File.Exists(Path.Combine(options.LocalModel, file))))
+            if (string.IsNullOrEmpty(options.LocalModel) || !Path.IsPathFullyQualified(options.LocalModel))
                 throw new InvalidOperationException("選択した文字起こし方式に対応するモデルフォルダーを指定してください。");
+            bool HasFile(string name) => File.Exists(Path.Combine(options.LocalModel, name));
+            bool haas15 = options.Provider == TranscriptionProvider.Haas && HasFile("encoder_weights.bin");
+            bool complete = options.Provider switch
+            {
+                TranscriptionProvider.Whisper => HasFile("model.bin"),
+                TranscriptionProvider.Haas when haas15 => LocalTranscriptionInstaller.HasHaas15Model(options.LocalModel),
+                _ => HasFile("encoder.onnx") && HasFile("decoder.onnx") && HasFile("joiner.onnx") && HasFile("tokens.txt"),
+            };
+            if (!complete)
+                throw new InvalidOperationException("選択した文字起こし方式に必要なモデルファイルが揃っていません。");
 
             string result = audio + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 var launch = new ProcessStartInfo(options.Python) { UseShellExecute = false, CreateNoWindow = true };
+                if (haas15) launch.ArgumentList.Add("-I");
                 launch.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "scripts", "transcribe-narration.py"));
                 launch.ArgumentList.Add(audio);
                 launch.ArgumentList.Add(options.LocalModel);
