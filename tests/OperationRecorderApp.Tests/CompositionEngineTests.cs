@@ -14,6 +14,19 @@ namespace OperationRecorderApp.Tests
 {
     public sealed class CompositionEngineTests
     {
+        [Fact]
+        public void 一時ファイルの作成に失敗しても先に存在したファイルは残す()
+        {
+            using var workspace = new Workspace();
+            var path = Path.Combine(workspace.Root, "draft.json");
+            var temporary = Path.Combine(workspace.Root, "draft.tmp");
+            File.WriteAllText(path, "元の下書き");
+            File.WriteAllText(temporary, "別の作業");
+            Assert.Throws<IOException>(() => AtomicFile.WriteText(path, temporary, "更新"));
+            Assert.Equal("元の下書き", File.ReadAllText(path));
+            Assert.Equal("別の作業", File.ReadAllText(temporary));
+        }
+
         sealed class Workspace : IDisposable
         {
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "oprec-composition-" + Guid.NewGuid().ToString("N"));

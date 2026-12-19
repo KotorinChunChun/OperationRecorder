@@ -66,7 +66,22 @@ public sealed class ReplayConfig
         if (Sources == null || Sources.Count > 20) errors.Add("sourcesは20件までの配列です。");
         if (Steps.Count == 0 || Steps.Count > 10000) errors.Add("手順は1～10000件です。");
         if (PollMs < 25 || PollMs > 5000 || TimeoutMs < 0 || TimeoutMs > 1800000 || StableMs < 0 || StableMs > 30000 || StartDelayMs < 0 || StartDelayMs > 600000 || MaxRecordedGapMs < 0 || MaxRecordedGapMs > 600000 || !double.IsFinite(Speed) || Speed <= 0 || Speed > 100 || MaxRuns < 0 || TriggerTimeoutMs < 0 || TriggerTimeoutMs > 86400000) errors.Add("待機・速度・回数の設定が範囲外です。");
-        try { ReplayKeys.Parse(StopKey, true); } catch (ArgumentException) { errors.Add("非常停止キーが不正です。"); }
+
+        var hotkeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try { hotkeys.Add(KeySignature(StopKey, true)); }
+        catch (ArgumentException) { errors.Add("非常停止キーが不正です。"); }
+
+        ValidateTargets(errors, checkFiles);
+        var operationKeys = ValidateSteps(errors, checkFiles, checkEnvironment);
+        ValidateTriggers(errors, hotkeys);
+        foreach (var key in operationKeys)
+            if (hotkeys.Contains(key)) errors.Add("操作キーが開始/非常停止キーと重複しています。");
+        if (checkFiles) ValidateSources(errors);
+        return errors;
+    }
+
+    void ValidateTargets(List<string> errors, bool checkFiles)
+    {
         var usedTargets = Steps.Where(s => s != null && !s.Skip).Select(s => s.Target).Concat(Triggers.Where(t => t != null && t.Type == "application").Select(t => t.Target)).ToHashSet();
         foreach (var target in Targets.Where(t => usedTargets.Contains(t.Key)))
         {
@@ -77,12 +92,18 @@ public sealed class ReplayConfig
             if (t != null && t.TitleMatch != "exact" && t.TitleMatch != "contains") errors.Add("対象 " + target.Key + " のtitleMatchはexact/containsです。");
             if (t?.Condition != null) errors.AddRange(t.Condition.Validate(true).Select(e => "対象 " + target.Key + ": " + e));
         }
+    }
+
+    List<string> ValidateSteps(List<string> errors, bool checkFiles, bool checkEnvironment)
+    {
+        var operationKeys = new List<string>();
         for (int index = 0; index < Steps.Count; index++)
         {
             var s = Steps[index]; string label = "手順 " + (index + 1) + ": ";
             if (s == null) { errors.Add(label + "空です。"); continue; }
             if (s.Skip) { if (string.IsNullOrWhiteSpace(s.SkipReason)) errors.Add(label + "skipReasonが必要です。"); continue; }
-            if (!new[] { "click", "rightclick", "middleclick", "doubleclick", "drag", "rightdrag", "wheel", "mouseback", "mouseforward", "key", "input", "wait", "launch" }.Contains(s.Kind)) errors.Add(label + "未対応の操作です。補正または明示skipが必要です。");
+            if (s.Kind is not ("click" or "rightclick" or "middleclick" or "doubleclick" or "drag" or "rightdrag" or
+                "wheel" or "mouseback" or "mouseforward" or "key" or "input" or "wait" or "launch")) errors.Add(label + "未対応の操作です。補正または明示skipが必要です。");
             if (s.Target == null || !Targets.ContainsKey(s.Target)) errors.Add(label + "対象bindingがありません。");
             if (s.DelayMs < 0 || s.DelayMs > 600000 || s.TimeoutMs < 0 || s.TimeoutMs > 1800000) errors.Add(label + "待機時間が範囲外です。");
             if (s.PositionMode != "element" && s.PositionMode != "window") errors.Add(label + "positionModeはelement/windowです。");
@@ -99,7 +120,11 @@ public sealed class ReplayConfig
                 if (checkEnvironment && !string.IsNullOrWhiteSpace(s.Text?.Environment) && Environment.GetEnvironmentVariable(s.Text.Environment) == null) errors.Add(label + "入力用の環境変数が未設定です。");
             }
             if (s.Element?.Condition != null) errors.AddRange(s.Element.Condition.Validate(false).Select(e => label + e));
-            if (s.Kind == "key") { try { ReplayKeys.Parse(s.Key); } catch (ArgumentException) { errors.Add(label + "再現できないキーです。"); } }
+            if (s.Kind == "key")
+            {
+                try { operationKeys.Add(KeySignature(s.Key, false)); }
+                catch (ArgumentException) { errors.Add(label + "再現できないキーです。"); }
+            }
             if (s.Kind == "wheel" && (s.WheelNotches == 0 || Math.Abs((long)s.WheelNotches) > 100)) errors.Add(label + "ホイールは±1～100目盛りです。");
             foreach (var gate in new[] { s.BeforeImage, s.AfterImage }.Where(x => x != null))
             {
@@ -107,13 +132,19 @@ public sealed class ReplayConfig
                 else if (checkFiles && !File.Exists(PathOf(gate.File))) errors.Add(label + "照合画像がありません。");
             }
         }
+        return operationKeys;
+    }
+
+    static string KeySignature(string text, bool hotkey) =>
+        string.Join(",", ReplayKeys.Parse(text, hotkey).OrderBy(key => key));
+
+    void ValidateTriggers(List<string> errors, HashSet<string> hotkeys)
+    {
         if (Triggers.Count == 0) errors.Add("開始条件がありません。");
-        var hotkeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try { hotkeys.Add(string.Join(",", ReplayKeys.Parse(StopKey, true).OrderBy(x => x))); } catch { }
         foreach (var t in Triggers)
         {
             if (t == null) { errors.Add("開始条件が空です。"); continue; }
-            if (!new[] { "immediate", "at", "interval", "daily", "hotkey", "application" }.Contains(t.Type)) errors.Add("未対応の開始条件です。");
+            if (t.Type is not ("immediate" or "at" or "interval" or "daily" or "hotkey" or "application")) errors.Add("未対応の開始条件です。");
             if (t.Type == "at" && !ReplayTriggerClock.TryOffsetTime(t.At, out _)) errors.Add("atにはUTCまたはoffset付き日時が必要です。");
             if (t.LateGraceSeconds < 0 || t.LateGraceSeconds > 86400) errors.Add("遅刻許容幅が範囲外です。");
             if (t.Type == "interval" && (t.IntervalSeconds < 1 || t.IntervalSeconds > 86400)) errors.Add("intervalSecondsは1～86400です。");
@@ -124,25 +155,26 @@ public sealed class ReplayConfig
             }
             if (t.Type == "hotkey")
             {
-                try { if (!hotkeys.Add(string.Join(",", ReplayKeys.Parse(t.Key, true).OrderBy(x => x)))) errors.Add("開始キーと非常停止キーが重複しています。"); } catch { errors.Add("開始キーが不正です。"); }
+                try { if (!hotkeys.Add(KeySignature(t.Key, true))) errors.Add("開始キーと非常停止キーが重複しています。"); }
+                catch (ArgumentException) { errors.Add("開始キーが不正です。"); }
             }
             if (t.Type == "application" && (t.Target == null || !Targets.ContainsKey(t.Target))) errors.Add("applicationのtargetがありません。");
         }
-        foreach (var step in Steps.Where(s => s != null && !s.Skip && s.Kind == "key"))
-        {
-            try { if (hotkeys.Contains(string.Join(",", ReplayKeys.Parse(step.Key).OrderBy(x => x)))) errors.Add("操作キーが開始/非常停止キーと重複しています。"); } catch { }
-        }
-        if (!string.IsNullOrEmpty(SourceDirectory) && checkFiles)
+    }
+
+    void ValidateSources(List<string> errors)
+    {
+        if (!string.IsNullOrEmpty(SourceDirectory))
         {
             try { if (!string.Equals(SourceSha256, ReplayImporter.SourceHash(PathOf(SourceDirectory)), StringComparison.OrdinalIgnoreCase)) errors.Add("元の記録が変更されています。configを作り直してください。"); }
             catch (Exception) { errors.Add("元の記録を確認できません。"); }
         }
-        if (checkFiles && Sources != null) foreach (var source in Sources)
+        if (Sources == null) return;
+        foreach (var source in Sources)
         {
             try { if (source == null || !string.Equals(source.Sha256, ReplayImporter.SourceHash(PathOf(source.Directory)), StringComparison.OrdinalIgnoreCase)) errors.Add("比較元の記録が変更されています。条件案を作り直してください。"); }
             catch (Exception) { errors.Add("比較元の記録を確認できません。"); }
         }
-        return errors;
     }
     // 確認後の編集でも自動的に再生可能な状態にしない。
     public string ReviewHash()

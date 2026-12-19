@@ -80,37 +80,42 @@ namespace OperationRecorderApp
                 case "delete-step":
                     if (!SessionEditor.DeleteStep(directory, Seq(request, directory))) throw new IOException("削除する手順がありません。");
                     break;
-                case "export":
-                    var names = request["templates"] == null ? new[] { "user" } : Array(request, "templates").Select(node => StringValue(node, "templates")).ToArray();
-                    if (names.Length == 0) throw new ArgumentException("テンプレートを1件以上指定してください。");
-                    foreach (var name in names) CheckName(name);
-                    var templateDir = Text(request, "templateDirectory");
-                    string templatePath = templateDir == null ? null : workspace.Resolve(templateDir, true);
-                    if (templatePath != null)
-                    {
-                        if (!Directory.Exists(templatePath)) throw new ArgumentException("templateDirectoryはフォルダーです。");
-                        foreach (var name in names)
-                        {
-                            string effective = (name == "user-table" || name == "user-before") && !File.Exists(Path.Combine(templatePath, name + ".md")) ? "user" : name;
-                            string file = effective.EndsWith(".md", StringComparison.Ordinal) ? effective : effective + ".md";
-                            workspace.Resolve(Path.Combine(templatePath, file), true);
-                        }
-                    }
-                    var output = workspace.EnsureDirectory(Text(request, "out") ?? "exports");
-                    var options = new ExportCommand.Options
-                    {
-                        SessionDir = directory, OutDir = output, Templates = names.ToList(),
-                        TemplateDir = templatePath,
-                        Md = Boolean(request, "md", true), Html = Boolean(request, "html", true),
-                        Pdf = Boolean(request, "pdf", false), Docx = Boolean(request, "docx", false),
-                        Embed = Boolean(request, "embed", false), Caption = Text(request, "caption"), Description = Text(request, "description"),
-                        Marks = MarkOptions.Parse(Text(request, "marks") ?? "circle,arrow,frame", Integer(request, "radius", 14)),
-                    };
-                    var files = new JsonArray(); foreach (var file in ExportCommand.Run(options)) files.Add(file);
-                    return new JsonObject { ["files"] = files, ["session"] = Inspect(directory) };
+                case "export": return ExportSession(directory, request, workspace);
                 default: throw new ArgumentException("未対応の記録操作です：" + action);
             }
             return Inspect(directory);
+        }
+
+        static JsonObject ExportSession(string directory, JsonObject request, AutomationWorkspace workspace)
+        {
+            var names = request["templates"] == null ? new[] { "user" } : Array(request, "templates").Select(node => StringValue(node, "templates")).ToArray();
+            if (names.Length == 0) throw new ArgumentException("テンプレートを1件以上指定してください。");
+            foreach (var name in names) CheckName(name);
+            var templateDir = Text(request, "templateDirectory");
+            string templatePath = templateDir == null ? null : workspace.Resolve(templateDir, true);
+            if (templatePath != null)
+            {
+                if (!Directory.Exists(templatePath)) throw new ArgumentException("templateDirectoryはフォルダーです。");
+                foreach (var name in names)
+                {
+                    string effective = (name == "user-table" || name == "user-before") && !File.Exists(Path.Combine(templatePath, name + ".md")) ? "user" : name;
+                    string file = effective.EndsWith(".md", StringComparison.Ordinal) ? effective : effective + ".md";
+                    workspace.Resolve(Path.Combine(templatePath, file), true);
+                }
+            }
+            var output = workspace.EnsureDirectory(Text(request, "out") ?? "exports");
+            var options = new ExportCommand.Options
+            {
+                SessionDir = directory, OutDir = output, Templates = names.ToList(),
+                TemplateDir = templatePath,
+                Md = Boolean(request, "md", true), Html = Boolean(request, "html", true),
+                Pdf = Boolean(request, "pdf", false), Docx = Boolean(request, "docx", false),
+                Embed = Boolean(request, "embed", false), Caption = Text(request, "caption"), Description = Text(request, "description"),
+                Marks = MarkOptions.Parse(Text(request, "marks") ?? "circle,arrow,frame", Integer(request, "radius", 14)),
+            };
+            var files = new JsonArray();
+            foreach (var file in ExportCommand.Run(options)) files.Add(file);
+            return new JsonObject { ["files"] = files, ["session"] = Inspect(directory) };
         }
 
         static JsonObject Template(string action, JsonObject request, AutomationWorkspace workspace)

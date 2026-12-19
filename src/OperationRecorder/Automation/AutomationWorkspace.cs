@@ -72,16 +72,8 @@ namespace OperationRecorderApp
             if (Directory.Exists(full)) throw new ArgumentException("結果JSONの保存先がフォルダーです。");
             Directory.CreateDirectory(Path.GetDirectoryName(full));
             var temporary = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    var bytes = new UTF8Encoding(false).GetBytes(value.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-                    stream.Write(bytes, 0, bytes.Length); stream.Flush(true);
-                }
-                if (File.Exists(full)) File.Replace(temporary, full, null); else File.Move(temporary, full);
-            }
-            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            var json = value.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            OpRec.AtomicFile.WriteText(full, temporary, json);
         }
 
         internal static bool Within(string path, string root)

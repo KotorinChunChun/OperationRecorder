@@ -13,6 +13,23 @@ namespace OperationRecorderApp.Tests;
 
 public class ReplayCoreTests
 {
+    [Fact]
+    public void 操作キーの誤りと修飾キー順の異なる競合を従来順に報告する()
+    {
+        var config = Config();
+        config.StopKey = "Ctrl+Shift+F12";
+        config.Triggers = [new() { Type = "hotkey", Key = "Shift+Ctrl+F12" }];
+        config.Steps[0].Kind = "key";
+        config.Steps[0].Key = "Shift+Ctrl+F12";
+        config.Steps.Add(new() { Kind = "key", Target = "app", PositionMode = "window", Key = "" });
+        Assert.Equal(new[]
+        {
+            "手順 2: 再現できないキーです。",
+            "開始キーと非常停止キーが重複しています。",
+            "操作キーが開始/非常停止キーと重複しています。",
+        }, config.Validate(checkFiles: false));
+    }
+
     public static ReplayConfig Config() => new()
     {
         StartDelayMs = 0, StableMs = 0, PollMs = 25, TimeoutMs = 100,

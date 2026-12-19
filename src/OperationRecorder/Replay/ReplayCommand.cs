@@ -37,16 +37,7 @@ public static class ReplayCommand
             if (fields.Keys.Except(allowed).Any() || switches.Contains("--no-images") && command != "import" || switches.Contains("--now") && command != "run" && command != "watch") throw new ArgumentException("この操作では指定できない引数です。");
             string protectedFile = Path.GetFullPath(Required(command == "import" ? "--out" : "--config"));
             if (fields.TryGetValue("--result", out var requested))
-            {
-                string path = Path.GetFullPath(requested);
-                if (path.Equals(protectedFile, StringComparison.OrdinalIgnoreCase) || !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || new[] { "session.json", "edits.json" }.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)) throw new ArgumentException("結果はconfigや記録とは別のJSONにしてください。");
-                if (File.Exists(path))
-                {
-                    using var previous = JsonDocument.Parse(File.ReadAllText(path));
-                    if (!previous.RootElement.TryGetProperty("product", out var product) || product.GetString() != "operation-recorder-replay") throw new ArgumentException("既存の結果JSON以外を上書きできません。");
-                }
-                resultPath = path;
-            }
+                resultPath = ValidateResultPath(requested, protectedFile);
             if (command == "import")
             {
                 var config = ReplayImporter.Import(Required("--source"));
@@ -65,35 +56,7 @@ public static class ReplayCommand
                 if (command == "check") result["status"] = "ready";
                 else
                 {
-                    using var execution = new Mutex(true, @"Local\OperationRecorder.Replay." + Environment.UserName, out bool first);
-                    if (!first) throw new InvalidOperationException("別のリプレイが実行/監視中です。");
-                    var existing = Process.GetProcessesByName("OperationRecorder");
-                    try { if (existing.Any(p => p.Id != Environment.ProcessId)) throw new InvalidOperationException("記録との競合を避けるため、通常のOperationRecorderを終了してから再生してください。"); }
-                    finally { foreach (var p in existing) p.Dispose(); }
-                    WindowsReplayRuntime.CheckDesktop();
-                    using var cancel = new CancellationTokenSource();
-                    ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; cancel.Cancel(); };
-                    Console.CancelKeyPress += onCancel;
-                    try
-                    {
-                        using var hotkeys = new ReplayHotkeys(config.StopKey,
-                            switches.Contains("--now") ? Array.Empty<string>() : config.Triggers.Where(t => t.Type == "hotkey").Select(t => t.Key), cancel);
-                        if (hotkeys.Error != null) throw new InvalidOperationException(hotkeys.Error);
-                        string baseLog = fields.TryGetValue("--logs", out var logs) ? Path.GetFullPath(logs) : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OperationRecorder", "replay-logs");
-                        logDirectory = Path.Combine(baseLog, "run-" + DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(logDirectory);
-                        using var stream = new StreamWriter(Path.Combine(logDirectory, "progress.jsonl")) { AutoFlush = true };
-                        void Progress(ReplayProgress value)
-                        {
-                            stream.WriteLine(JsonSerializer.Serialize(new { utc = DateTimeOffset.UtcNow, value.Run, value.Step, value.State, value.Message }));
-                            Console.Error.WriteLine("[" + value.Run + ":" + value.Step + "] " + value.Message);
-                        }
-                        var runtime = new WindowsReplayRuntime(config);
-                        var monitor = new ReplayMonitor(runtime, id => runtime.ApplicationIdentity(config.Targets[id]), hotkeys.Consume, value => hotkeys.Enabled = value, runtime.EndRun, Progress);
-                        try { monitor.Run(config, command == "watch", switches.Contains("--now"), cancel.Token).GetAwaiter().GetResult(); }
-                        finally { result["runs"] = monitor.Runs; result["completedSteps"] = monitor.CompletedSteps; }
-                        result["status"] = "completed";
-                    }
-                    finally { Console.CancelKeyPress -= onCancel; }
+                    Run(config, command == "watch", switches.Contains("--now"), fields, result, ref logDirectory);
                 }
             }
         }
@@ -105,14 +68,78 @@ public static class ReplayCommand
             // UIA provider等の任意メッセージに入力内容が含まれないよう、既知の境界以外は要約する。
             result["message"] = error is ArgumentException || error is InvalidOperationException || error is TimeoutException ? error.Message : "リプレイ処理を完了できませんでした。";
         }
-        result["exitCode"] = code; if (logDirectory != null) result["logDirectory"] = logDirectory;
+        return WriteResult(result, code, logDirectory, resultPath);
+    }
+
+    static int WriteResult(Dictionary<string, object> result, int code, string logDirectory, string resultPath)
+    {
+        result["exitCode"] = code;
+        if (logDirectory != null) result["logDirectory"] = logDirectory;
         string json = JsonSerializer.Serialize(result, ReplayConfig.JsonOptions);
         try
         {
             if (logDirectory != null) File.WriteAllText(Path.Combine(logDirectory, "result.json"), json);
-            if (resultPath != null) { Directory.CreateDirectory(Path.GetDirectoryName(resultPath)); File.WriteAllText(resultPath, json); }
+            if (resultPath != null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(resultPath));
+                File.WriteAllText(resultPath, json);
+            }
         }
-        catch (Exception) { code = 1; result["status"] = "failed"; result["exitCode"] = code; result["resultWriteError"] = "結果を書き出せませんでした。"; json = JsonSerializer.Serialize(result, ReplayConfig.JsonOptions); }
-        Console.WriteLine(json); return code;
+        catch (Exception)
+        {
+            code = 1;
+            result["status"] = "failed";
+            result["exitCode"] = code;
+            result["resultWriteError"] = "結果を書き出せませんでした。";
+            json = JsonSerializer.Serialize(result, ReplayConfig.JsonOptions);
+        }
+        Console.WriteLine(json);
+        return code;
+    }
+
+    static string ValidateResultPath(string requested, string protectedFile)
+    {
+        string path = Path.GetFullPath(requested);
+        if (path.Equals(protectedFile, StringComparison.OrdinalIgnoreCase) || !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || new[] { "session.json", "edits.json" }.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)) throw new ArgumentException("結果はconfigや記録とは別のJSONにしてください。");
+        if (File.Exists(path))
+        {
+            using var previous = JsonDocument.Parse(File.ReadAllText(path));
+            if (!previous.RootElement.TryGetProperty("product", out var product) || product.GetString() != "operation-recorder-replay") throw new ArgumentException("既存の結果JSON以外を上書きできません。");
+        }
+        return path;
+    }
+
+    static void Run(ReplayConfig config, bool watch, bool now, Dictionary<string, string> fields,
+        Dictionary<string, object> result, ref string logDirectory)
+    {
+        using var execution = new Mutex(true, @"Local\OperationRecorder.Replay." + Environment.UserName, out bool first);
+        if (!first) throw new InvalidOperationException("別のリプレイが実行/監視中です。");
+        var existing = Process.GetProcessesByName("OperationRecorder");
+        try { if (existing.Any(p => p.Id != Environment.ProcessId)) throw new InvalidOperationException("記録との競合を避けるため、通常のOperationRecorderを終了してから再生してください。"); }
+        finally { foreach (var p in existing) p.Dispose(); }
+        WindowsReplayRuntime.CheckDesktop();
+        using var cancel = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; cancel.Cancel(); };
+        Console.CancelKeyPress += onCancel;
+        try
+        {
+            using var hotkeys = new ReplayHotkeys(config.StopKey,
+                now ? Array.Empty<string>() : config.Triggers.Where(t => t.Type == "hotkey").Select(t => t.Key), cancel);
+            if (hotkeys.Error != null) throw new InvalidOperationException(hotkeys.Error);
+            string baseLog = fields.TryGetValue("--logs", out var logs) ? Path.GetFullPath(logs) : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OperationRecorder", "replay-logs");
+            logDirectory = Path.Combine(baseLog, "run-" + DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(logDirectory);
+            using var stream = new StreamWriter(Path.Combine(logDirectory, "progress.jsonl")) { AutoFlush = true };
+            void Progress(ReplayProgress value)
+            {
+                stream.WriteLine(JsonSerializer.Serialize(new { utc = DateTimeOffset.UtcNow, value.Run, value.Step, value.State, value.Message }));
+                Console.Error.WriteLine("[" + value.Run + ":" + value.Step + "] " + value.Message);
+            }
+            var runtime = new WindowsReplayRuntime(config);
+            var monitor = new ReplayMonitor(runtime, id => runtime.ApplicationIdentity(config.Targets[id]), hotkeys.Consume, value => hotkeys.Enabled = value, runtime.EndRun, Progress);
+            try { monitor.Run(config, watch, now, cancel.Token).GetAwaiter().GetResult(); }
+            finally { result["runs"] = monitor.Runs; result["completedSteps"] = monitor.CompletedSteps; }
+            result["status"] = "completed";
+        }
+        finally { Console.CancelKeyPress -= onCancel; }
     }
 }

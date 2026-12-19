@@ -339,11 +339,9 @@ namespace OpRec
             return null;
         }
 
-
         static string Xy(JsonNode p) { var o = p as JsonObject; return o == null ? null : "[" + Raw(o["x"]) + ", " + Raw(o["y"]) + "]"; }
         static string Xywh(JsonNode r) { var o = r as JsonObject; return o == null ? null : "[" + Raw(o["x"]) + ", " + Raw(o["y"]) + ", " + Raw(o["w"]) + ", " + Raw(o["h"]) + "]"; }
         static string Tf(JsonNode b) { return b == null ? null : (Bool(b) ? "true" : "false"); }
-
 
         // ---------- ステップ記録ツール(PSR)形式の情報 ----------
 
@@ -381,7 +379,6 @@ namespace OpRec
             return string.Join(", ", list.Where(x => x.Length > 0));
         }
 
-
         // ステップ記録ツールの「User left click on "X (ボタン)" in "ウィンドウ"」に当たる 1 行
         static string PsrText(JsonObject e, List<string> inputLines)
         {
@@ -417,7 +414,6 @@ namespace OpRec
             DateTime t;
             return iso != null && DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.None, out t) ? t.ToString("yyyy/MM/dd HH:mm:ss.fff") : iso;
         }
-
 
         // 手順の見出し・本文(自動で作る文章)
         static (string Headline, string Body, string Action, string InputText) ComposeTexts(JsonObject e, List<string> inputLines)
@@ -600,7 +596,6 @@ namespace OpRec
             if (v.TryGetValue(out b)) return b;
             return null;
         }
-
 
         static bool Bool(JsonNode n)
         {
