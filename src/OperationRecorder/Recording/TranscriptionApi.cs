@@ -53,8 +53,7 @@ namespace OperationRecorderApp
 
             using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timer.CancelAfter(TimeSpan.FromMinutes(30));
-            var results = new JsonArray();
-            long totalTextBytes = 0;
+            var results = new TranscriptionResult();
             int secondsPerChunk = gemini ? 60 : compatible || !timed ? 20 : 180;
             try
             {
@@ -86,26 +85,10 @@ namespace OperationRecorderApp
                         throw new InvalidDataException("互換サーバーのモデルが出力上限に達したため、文字起こしを保存できません。");
 
                     byte[] body = await ReadResponse(response.Content, timer.Token).ConfigureAwait(false);
-                    JsonNode result;
-                    if (compatible && response.Content.Headers.ContentType?.MediaType == "text/plain")
-                        result = new JsonObject { ["text"] = System.Text.Encoding.UTF8.GetString(body) };
-                    else
-                        result = JsonNode.Parse(body);
-                    if (managedServer && (result is not JsonObject serverResult || serverResult["segments"] is not JsonArray))
-                        throw new InvalidDataException("TranscriptionServerから時刻付きの認識区間を取得できません。");
-                    foreach (var segment in ReadSegments(result, gemini, chunk.DurationMs))
-                    {
-                        totalTextBytes += System.Text.Encoding.UTF8.GetByteCount(segment.Text) + 96;
-                        if (totalTextBytes > SessionTranscript.MaximumBytes) throw new InvalidDataException("文字起こし結果が大きすぎます。");
-                        results.Add(new JsonObject
-                        {
-                            ["startMs"] = chunk.OffsetMs + segment.StartMs,
-                            ["endMs"] = chunk.OffsetMs + segment.EndMs,
-                            ["text"] = segment.Text,
-                        });
-                    }
+                    results.Append(body, response.Content.Headers.ContentType?.MediaType, options.Provider,
+                        chunk.OffsetMs, chunk.DurationMs);
                 }
-                return results;
+                return results.Segments;
             }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
             { throw new TimeoutException("文字起こしサービスが30分以内に応答しませんでした。"); }
@@ -176,56 +159,11 @@ namespace OperationRecorderApp
             return buffer.ToArray();
         }
 
-        static IEnumerable<(long StartMs, long EndMs, string Text)> ReadSegments(JsonNode result, bool gemini, long durationMs)
-        {
-            JsonArray segments;
-            if (gemini)
-            {
-                if (result?["candidates"] is not JsonArray candidates || candidates.Count == 0 ||
-                    candidates[0]?["finishReason"]?.GetValue<string>() != "STOP" ||
-                    candidates[0]?["content"]?["parts"] is not JsonArray parts)
-                    throw new InvalidDataException("Geminiの文字起こしが完了しませんでした。");
-                var json = new System.Text.StringBuilder();
-                foreach (var part in parts)
-                    if (part?["thought"]?.GetValue<bool>() != true && part?["text"] is JsonValue text)
-                        json.Append(text.GetValue<string>());
-                segments = JsonNode.Parse(json.ToString()).AsArray();
-            }
-            else if (result is JsonObject obj && obj["segments"] is JsonArray timed)
-                segments = timed;
-            else if (result is JsonObject untimed && untimed["text"] is JsonValue value && value.TryGetValue<string>(out var text))
-            {
-                if (!string.IsNullOrWhiteSpace(text)) yield return (0, durationMs, text);
-                yield break;
-            }
-            else throw new InvalidDataException("文字起こし応答に本文がありません。");
-
-            foreach (var segment in segments)
-            {
-                if (segment is not JsonObject entry || entry["text"] is not JsonValue caption ||
-                    !caption.TryGetValue<string>(out string words))
-                    throw new InvalidDataException("文字起こし応答の区間に本文がありません。");
-                if (string.IsNullOrWhiteSpace(words)) continue;
-                long start = ReadClock(entry, gemini ? "startMs" : "start", gemini ? 1 : 1000, durationMs);
-                long end = ReadClock(entry, gemini ? "endMs" : "end", gemini ? 1 : 1000, durationMs);
-                if (end <= start) throw new InvalidDataException("文字起こし応答の区間時刻が音声の長さと一致しません。");
-                yield return (start, end, words);
-            }
-        }
-
-        static long ReadClock(JsonObject segment, string name, int scale, long durationMs)
-        {
-            if (segment[name] is not JsonValue value || !value.TryGetValue<double>(out double time) || !double.IsFinite(time))
-                throw new InvalidDataException("文字起こし応答の区間時刻が無効です。");
-            return (long)Math.Clamp(Math.Round(time * scale), 0, durationMs);
-        }
-
         static IEnumerable<(byte[] Wav, long OffsetMs, long DurationMs)> ReadChunks(string path, int seconds)
         {
             using var source = new WaveFileReader(path);
             var format = source.WaveFormat;
-            if (format.Encoding != WaveFormatEncoding.Pcm || format.SampleRate != 16000 ||
-                format.Channels != 1 || format.BitsPerSample != 16 || source.Length == 0 ||
+            if (!RecordedNarration.IsSupportedFormat(format) || source.Length == 0 ||
                 source.TotalTime > TimeSpan.FromDays(1))
                 throw new InvalidDataException("OperationRecorderでマイク録音した有効なWAVが必要です。");
             byte[] buffer = new byte[format.AverageBytesPerSecond * seconds];

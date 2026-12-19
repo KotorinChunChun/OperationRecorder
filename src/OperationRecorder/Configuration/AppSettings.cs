@@ -143,49 +143,68 @@ namespace OperationRecorderApp
         public static AppSettings FromJson(string json)
         {
             AppSettings s = null;
-            try { if (!string.IsNullOrWhiteSpace(json)) s = JsonSerializer.Deserialize<AppSettings>(json, Json); } catch { }
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                try { s = JsonSerializer.Deserialize<AppSettings>(json, Json); }
+                catch (Exception) { /* 旧版と同じく、逆シリアル化できない設定は既定値に戻す。 */ }
+            }
             return Migrate(s ?? new AppSettings());
         }
 
         public string ToJson() => JsonSerializer.Serialize(this, Json);
 
-        static AppSettings Migrate(AppSettings s)
+        static AppSettings Migrate(AppSettings settings)
         {
-            if (s.Templates == null) s.Templates = new List<string> { "user" };
-            if (s.Rules == null) s.Rules = CaptureRules.Defaults();
-            foreach (var k in CaptureRules.Order) s.Rule(k);   // 前の版の設定ファイルには無い項目を補う
+            settings.MigrateRecordingDefaults();
+            settings.NormalizeCaptureSettings();
+            settings.MigrateHaasPaths();
+            return settings;
+        }
+
+        void MigrateRecordingDefaults()
+        {
+            Templates ??= ["user"];
+            Rules ??= CaptureRules.Defaults();
+            foreach (var k in CaptureRules.Order) Rule(k);   // 前の版の設定ファイルには無い項目を補う
             // v1.3 から、キーはグループに分け、どれも既定で記録しない(それまでの「操作キー」は既定で記録していた)
-            if (s.SettingsVersion < 4)
-                foreach (var g in CaptureRules.KeyGroups) s.Rule(g).Record = false;
+            if (SettingsVersion < 4)
+                foreach (var g in CaptureRules.KeyGroups) Rule(g).Record = false;
             // user-beforeは操作前専用テンプレートとして保存・再開でも保持する。
-            if (s.Templates.Contains("user-table"))
+            if (Templates.Contains("user-table"))
             {
-                s.Templates.RemoveAll(t => t == "user-table");
-                if (!s.Templates.Contains("user")) s.Templates.Insert(0, "user");
+                Templates.RemoveAll(t => t == "user-table");
+                if (!Templates.Contains("user")) Templates.Insert(0, "user");
             }
             // v1.2 から、マウスホイールは既定で記録しない(v1.1 までの既定は「記録する」だった)
-            if (s.SettingsVersion < 2)
+            if (SettingsVersion < 2)
             {
-                s.Rule(CaptureRules.MouseWheel).Record = false;
+                Rule(CaptureRules.MouseWheel).Record = false;
             }
             // v1.3 から、保存したら HTML を開くのを既定にした
-            if (s.SettingsVersion < 5) s.OpenHtmlAfterSave = true;
-            s.SettingsVersion = 5;
+            if (SettingsVersion < 5) OpenHtmlAfterSave = true;
+            SettingsVersion = 5;
+        }
+
+        void NormalizeCaptureSettings()
+        {
             // 撮影モード。知らない値は App
-            if (!Enum.TryParse(s.Mode ?? "", false, out CaptureMode mode)) s.Mode = "App";
+            if (!Enum.TryParse(Mode ?? "", false, out CaptureMode _)) Mode = "App";
             // 対象の決め方。v1.2 までの Pick(true / false)を読み替える
-            if (s.Target != TargetPick && s.Target != TargetForeground && s.Target != TargetList)
-                s.Target = s.Pick ? TargetPick : TargetList;
-            s.Pick = s.Target == TargetPick;
+            if (Target != TargetPick && Target != TargetForeground && Target != TargetList)
+                Target = Pick ? TargetPick : TargetList;
+            Pick = Target == TargetPick;
             // 操作キー。無い・壊れている(重なっている・修飾キーが無いなど)ときは既定に戻す
-            if (s.Hotkeys == null || HotkeySet.Order.Any(a => s.Hotkeys.Get(a) == null) || s.Hotkeys.Validate().Count > 0)
-                s.Hotkeys = HotkeySet.Defaults();
-            if (s.HaasPython == null && s.HaasModel == null && string.Equals(s.NarrationProvider, "Haas", StringComparison.OrdinalIgnoreCase))
+            if (Hotkeys == null || HotkeySet.Order.Any(a => Hotkeys.Get(a) == null) || Hotkeys.Validate().Count > 0)
+                Hotkeys = HotkeySet.Defaults();
+        }
+
+        void MigrateHaasPaths()
+        {
+            if (HaasPython == null && HaasModel == null && string.Equals(NarrationProvider, "Haas", StringComparison.OrdinalIgnoreCase))
             {
-                s.HaasPython = s.TranscriptionPython ?? "";
-                s.HaasModel = s.TranscriptionModel ?? "";
+                HaasPython = TranscriptionPython ?? "";
+                HaasModel = TranscriptionModel ?? "";
             }
-            return s;
         }
 
         public void Save()

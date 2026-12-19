@@ -239,62 +239,43 @@ namespace OperationRecorderApp
                 Caption = caption, Description = description,
             }, md, html, mdOut, htmlOut);
 
-        // save = true: 保存して md / HTML を出す(F12) / false: 捨てて待機に戻る。次の F9 で同じ対象を記録する(F11)
         void Finish(bool save)
         {
             var session = activeSession;
-            var s = settings();
+            var options = settings();
             SetState(RecState.Saving);
             background(() =>
             {
-                var mds = new List<string>();
-                var htmls = new List<string>();
-                var documents = new List<string>();
-                string error = null;
-                bool stopped = false;
-                var native = session as NativeRecordingSession;
-                try
-                {
-                    if (!save) native?.DiscardTranscript();
-                    session.Stop(); stopped = true;
-                    if (!save)
-                    {
-                        if (dependencies.DeleteDirectory != null) dependencies.DeleteDirectory(session.SessionDir);
-                        else Directory.Delete(session.SessionDir, true);
-                    }
-                    else
-                    {
-                        native?.Transcribe();
-                        if (session.SavedCount > 0 && s.Templates.Count > 0 && (s.OutputMd || s.OutputHtml))
-                        {
-                            if (dependencies.Export != null) dependencies.Export(s, session.SessionDir, mds, htmls);
-                            else Export(s, session.SessionDir, s.Templates, s.ReportDir, s.EmbedImages, s.OutputMd, s.OutputHtml, null, null, mds, htmls);
-                        }
-                        if (session.SavedCount > 0 && s.Templates.Count > 0 && (s.OutputPdf || s.OutputDocx))
-                            documents = new DocumentExporter(s.OutputPdf, s.OutputDocx, s.PandocPath).Export(new ReportGenerator.Options
-                            {
-                                SessionDir = session.SessionDir, TemplateDir = s.EffectiveTemplateDir, Templates = s.Templates,
-                                ReportDir = s.ReportDir, Marks = s.ToMarkOptions()
-                            });
-                    }
-                }
-                catch (Exception ex) { error = ex.Message; }
-                dispatch(() =>
-                {
-                    if (disposed) return;
-                    reuse = !save && stopped ? session.Target : null;
-                    generation++;
-                    activeSession = null; Current = null;
-                    EnableStartHotkey(); SetState(RecState.Idle);
-                    if (error != null) Notify?.Invoke(save ? "記録の保存・出力に失敗しました" : "記録の取り消しに失敗しました", error, ToolTipIcon.Error);
-                    else if (!save) Notify?.Invoke("記録を取り消しました", UiTexts.NotifyRestarted(s.Hotkeys), ToolTipIcon.Info);
-                    else if (native?.MediaWarning != null) Notify?.Invoke("記録を保存しました（録画・録音の確認が必要です）", native.MediaWarning, ToolTipIcon.Warning);
-                    else if (session.SavedCount == 0) Notify?.Invoke("記録を保存しました", "操作が 0 件だったので、報告書は出力していません。", ToolTipIcon.Warning);
-                    else Notify?.Invoke("記録を保存しました", session.SavedCount + " 件の操作を保存しました。" + (mds.Count + htmls.Count + documents.Count > 0 ? "報告書を出力しました。" : ""), ToolTipIcon.Info);
-                    if (save && stopped) Saved?.Invoke(session.SessionDir, mds, htmls);
-                    if (documents.Count > 0) DocumentsSaved?.Invoke(documents);
-                });
+                var result = RecordingCompletion.Finish(session, options, save, dependencies);
+                dispatch(() => ReturnToIdle(session, options, save, result));
             });
+        }
+
+        void ReturnToIdle(IRecordingSession session, AppSettings options, bool save, RecordingCompletion result)
+        {
+            if (disposed) return;
+            reuse = !save && result.Stopped ? session.Target : null;
+            generation++;
+            activeSession = null;
+            Current = null;
+            EnableStartHotkey();
+            SetState(RecState.Idle);
+
+            if (result.Error != null)
+                Notify?.Invoke(save ? "記録の保存・出力に失敗しました" : "記録の取り消しに失敗しました", result.Error, ToolTipIcon.Error);
+            else if (!save)
+                Notify?.Invoke("記録を取り消しました", UiTexts.NotifyRestarted(options.Hotkeys), ToolTipIcon.Info);
+            else if (session is NativeRecordingSession { MediaWarning: string warning })
+                Notify?.Invoke("記録を保存しました（録画・録音の確認が必要です）", warning, ToolTipIcon.Warning);
+            else if (session.SavedCount == 0)
+                Notify?.Invoke("記録を保存しました", "操作が 0 件だったので、報告書は出力していません。", ToolTipIcon.Warning);
+            else
+                Notify?.Invoke("記録を保存しました", session.SavedCount + " 件の操作を保存しました。" +
+                    (result.HasReports ? "報告書を出力しました。" : ""), ToolTipIcon.Info);
+
+            // 記録の停止が成功していれば、後続の出力エラー時も編集画面から再出力できる。
+            if (save && result.Stopped) Saved?.Invoke(session.SessionDir, result.Markdown, result.Html);
+            if (result.Documents.Count > 0) DocumentsSaved?.Invoke(result.Documents);
         }
         public void Dispose()
         {

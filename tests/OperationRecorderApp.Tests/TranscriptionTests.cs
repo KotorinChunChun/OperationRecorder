@@ -21,6 +21,22 @@ namespace OperationRecorderApp.Tests
         public void Dispose() => session.Dispose();
 
         [Fact]
+        public void 分割応答は文字列と区間のどちらも記録時刻に変換する()
+        {
+            var result = new TranscriptionResult();
+            result.Append(Encoding.UTF8.GetBytes("開始"), "text/plain", TranscriptionProvider.Compatible, 0, 1000);
+            var json = """{"segments":[{"start":0.25,"end":2,"text":"終了"}]}""";
+            result.Append(Encoding.UTF8.GetBytes(json), "application/json", TranscriptionProvider.TranscriptionServer, 1000, 800);
+
+            Assert.Equal(2, result.Segments.Count);
+            Assert.Equal(0L, result.Segments[0]["startMs"].GetValue<long>());
+            Assert.Equal(1000L, result.Segments[0]["endMs"].GetValue<long>());
+            Assert.Equal(1250L, result.Segments[1]["startMs"].GetValue<long>());
+            Assert.Equal(1800L, result.Segments[1]["endMs"].GetValue<long>());
+            Assert.Equal("終了", result.Segments[1]["text"].GetValue<string>());
+        }
+
+        [Fact]
         public void 録音だけを選べて既存のWhisper設定は引き継ぐ()
         {
             var settings = new AppSettings { RecordNarration = true };

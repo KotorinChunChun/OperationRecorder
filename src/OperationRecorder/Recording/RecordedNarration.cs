@@ -13,6 +13,10 @@ namespace OperationRecorderApp
     {
         internal const int BytesPerSecond = 32000;
 
+        internal static bool IsSupportedFormat(WaveFormat format) =>
+            format.Encoding == WaveFormatEncoding.Pcm && format.SampleRate == 16000 &&
+            format.Channels == 1 && format.BitsPerSample == 16;
+
         public static RecordedNarration Read(string directory)
         {
             var media = JsonNode.Parse(File.ReadAllText(System.IO.Path.Combine(directory, "media.json")));
@@ -41,8 +45,7 @@ namespace OperationRecorderApp
         internal static JsonArray RecognizeClip(WaveFileReader source, long start, long length,
             CancellationToken cancellation, Func<string, CancellationToken, JsonArray> recognize)
         {
-            if (source.WaveFormat.Encoding != WaveFormatEncoding.Pcm || source.WaveFormat.SampleRate != 16000 ||
-                source.WaveFormat.Channels != 1 || source.WaveFormat.BitsPerSample != 16)
+            if (!IsSupportedFormat(source.WaveFormat))
                 throw new InvalidDataException("OperationRecorderのマイク録音形式（16 kHz、モノラル、16ビットPCM）が必要です。");
             string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "oprec-" + Guid.NewGuid().ToString("N") + ".wav");
             try
