@@ -19,6 +19,43 @@ namespace OperationRecorderApp.Tests
     [Collection("管理画面の隔離設定")]
     public sealed class UiWiringTests
     {
+        [Theory]
+        [InlineData(true, "単独ファイル")]
+        [InlineData(false, "画像の同梱")]
+        public void 出力後に実際の画像の配布方法を表示する(bool embedded, string message)
+        {
+            RunSta(() => WithMain((form, sample, interaction) =>
+            {
+                SelectSession(form, sample);
+                SelectUserTemplate(form);
+                Named<RadioButton>(form, embedded ? "rbSesEmbed" : "rbSesLink").Checked = true;
+                var status = Field<ToolStripStatusLabel>(form, "statusLabel");
+                foreach (string name in new[] { "btnOutMd", "btnOutHtml" })
+                {
+                    Click(Named<Button>(form, name));
+                    Assert.Contains(message, status.Text);
+                    Assert.Contains(Path.GetFileName(interaction.Opened.Last()), status.Text);
+                    Assert.Equal(embedded, File.ReadAllText(interaction.Opened.Last()).Contains("data:image/png;base64,"));
+                }
+                Assert.Empty(interaction.Messages);
+            }));
+        }
+
+        [Theory]
+        [InlineData("![図](../other.png)", "画像の同梱")]
+        [InlineData("![図][image]\n\n[image]: <folder/one two.png>", "画像の同梱")]
+        [InlineData("<img src='photo.jpg' alt='説明'>", "画像の同梱")]
+        [InlineData("![画像](https://example.invalid/icon.png)", "外部")]
+        [InlineData("画像なし", "単独ファイル")]
+        [InlineData("`![図](test.png)`", "単独ファイル")]
+        public void 独自テンプレートと複数出力では実際の参照を調べる(string markdown, string expected)
+        {
+            var sharing = new ImageSharing();
+            sharing.InspectHtml(HtmlExporter.ToHtml(markdown));
+            sharing.InspectHtml(HtmlExporter.ToHtml("![埋込](data:image/png;base64,AAAA)"));
+            Assert.Contains(expected, sharing.Message);
+        }
+
         [Fact]
         public void 複数手順の未保存文章を保持し記録を変えず出力する()
         {

@@ -11,6 +11,20 @@ namespace OperationRecorderApp
     // タブの上の帯(記録を開始・名前・始めるタイミング)、「記録対象」タブ(撮影モード・対象・記録中の表示)、「出力の設定」タブ
     public sealed partial class MainForm
     {
+
+        FlowLayoutPanel ImageChoices(out RadioButton link, out RadioButton embed)
+        {
+            var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+            link = new RadioButton { Text = "画像を別ファイルで参照", AutoSize = true, Checked = !settings.EmbedImages };
+            embed = new RadioButton { Text = "画像を埋め込む（単独ファイル）", AutoSize = true, Checked = settings.EmbedImages };
+            panel.Controls.AddRange(new Control[] { link, embed });
+            var tip = new ToolTip();
+            tip.SetToolTip(link, "HTML・MarkdownからPNGを相対パスで参照します。共有時はフォルダー構成を保ってください。");
+            tip.SetToolTip(embed, "HTML・Markdownに記録画像をBase64で埋め込みます。PDF・DOCXは常に埋め込みます。");
+            panel.Disposed += (_, _) => tip.Dispose();
+            return panel;
+        }
+
         TextBox txtCaption, txtDescription, txtOutDir, txtReportDir, txtPandocPath;
         RadioButton rbWindow, rbApp, rbActive, rbDesktop, rbAllDesktops, rbPick, rbForeground, rbChoose, rbLink, rbEmbed;
         ComboBox cmbWindows, cmbMonitors;
@@ -195,11 +209,7 @@ namespace OperationRecorderApp
             p.Controls.Add(PathSelectionRow("Pandocの実行ファイル", nameof(txtPandocPath), settings.PandocPath, false, out txtPandocPath));
             chkOpenFolder = new CheckBox { Text = "保存したら記録フォルダを開く", AutoSize = true, Checked = settings.OpenFolderAfterSave };
             p.Controls.Add(chkOpenFolder);
-            rbLink = new RadioButton { Text = "PNG を参照(img フォルダの画像を使う。ファイルが軽い)", AutoSize = true, Checked = !settings.EmbedImages };
-            rbEmbed = new RadioButton { Text = "base64 で埋込(1 ファイルで完結する)", AutoSize = true, Checked = settings.EmbedImages };
-            var imgPanel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true };
-            imgPanel.Controls.AddRange(new Control[] { rbLink, rbEmbed });
-            p.Controls.Add(imgPanel);
+            p.Controls.Add(ImageChoices(out rbLink, out rbEmbed));
 
             p.Controls.Add(Caption("画像に描く印(操作前の画像に、出力するときに合成する)", true));
             chkMarkPointer = new CheckBox { Text = "マウスポインタ", AutoSize = true, Checked = settings.MarkPointer };

@@ -172,10 +172,17 @@ document.addEventListener('keydown', function (event) {
         }
 
         // md のパス(拡張子 .md)と同じ場所・同じ名前で .html を書き、そのパスを返す
-        public static string Write(string mdPath, string markdown)
+        public static string Write(string mdPath, string markdown) => Write(mdPath, markdown, null);
+
+        internal static void InspectMarkdown(string markdown, ImageSharing sharing) =>
+            sharing.InspectHtml(Markdown.ToHtml(markdown, Pipeline));
+
+        internal static string Write(string mdPath, string markdown, ImageSharing sharing)
         {
             string path = Path.ChangeExtension(mdPath, ".html");
-            File.WriteAllText(path, ToHtml(markdown), new UTF8Encoding(false));
+            string html = ToHtml(markdown);
+            sharing?.InspectHtml(html);
+            File.WriteAllText(path, html, new UTF8Encoding(false));
             return path;
         }
     }

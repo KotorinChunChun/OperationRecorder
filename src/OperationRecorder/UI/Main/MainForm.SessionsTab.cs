@@ -151,11 +151,7 @@ namespace OperationRecorderApp
             btnEditTemplates.Click += (s, e) => OpenTemplateEditor();
             info.Controls.Add(btnEditTemplates);
             info.Controls.Add(SubCaption("画像"));
-            rbSesLink = new RadioButton { Text = "PNG を参照", AutoSize = true, Checked = !settings.EmbedImages };
-            rbSesEmbed = new RadioButton { Text = "base64 で埋込", AutoSize = true, Checked = settings.EmbedImages, Margin = new Padding(12, 3, 3, 3) };
-            var imgPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            imgPanel.Controls.AddRange(new Control[] { rbSesLink, rbSesEmbed });
-            info.Controls.Add(imgPanel);
+            info.Controls.Add(ImageChoices(out rbSesLink, out rbSesEmbed));
             info.Controls.Add(Caption("保存するフォルダ(空なら記録フォルダの中)", true));
             txtSesReportDir = new TextBox { Width = 200 };
             info.Controls.Add(Row(txtSesReportDir, BrowseButton(txtSesReportDir, "md / HTML を保存するフォルダ")));
@@ -594,9 +590,9 @@ namespace OperationRecorderApp
             };
         }
 
-        void OpenGeneratedReports(IEnumerable<string> outputs)
+        void OpenGeneratedReports(IEnumerable<string> outputs, string sharing)
         {
-            statusLabel.Text = "出力しました: " + string.Join(", ", outputs.Select(Path.GetFileName));
+            statusLabel.Text = "出力しました（" + sharing + "） " + string.Join(", ", outputs.Select(Path.GetFileName));
             foreach (var path in outputs) OpenPath(path);
         }
 
@@ -613,9 +609,10 @@ namespace OperationRecorderApp
                 Cursor = Cursors.WaitCursor;
                 var mds = new List<string>();
                 var htmls = new List<string>();
-                ReportExporter.Write(options, !html, html, mds, htmls);
+                var sharing = new ImageSharing();
+                ReportExporter.Write(options, !html, html, mds, htmls, sharing);
                 RefreshSessions(it.Dir);
-                OpenGeneratedReports(html ? htmls : mds);
+                OpenGeneratedReports(html ? htmls : mds, sharing.Message);
             }
             catch (Exception ex) { ShowWarning("出力できませんでした: " + ex.Message); }
             finally { Cursor = Cursors.Default; }
@@ -634,7 +631,7 @@ namespace OperationRecorderApp
             {
                 var outputs = await Task.Run(() => new DocumentExporter(pdf, !pdf, pandoc).Export(options));
                 if (IsDisposed) return;
-                OpenGeneratedReports(outputs);
+                OpenGeneratedReports(outputs, "単独ファイルで共有可能");
             }
             catch (Exception ex)
             {
