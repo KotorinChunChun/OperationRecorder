@@ -224,37 +224,20 @@ namespace OperationRecorderApp
             return false;
         }
 
-        // 記録フォルダから md / HTML を出力する(保存直後と、記録一覧の「出力」で使う)
+        // 既存の呼び出し元向けに、設定から出力オプションを組み立てる。
         public static void Export(AppSettings s, string sessionDir, IList<string> templates, string reportDir, bool embed,
             bool md, bool html, string caption, string description, List<string> mdOut, List<string> htmlOut) =>
             Export(s.EffectiveTemplateDir, sessionDir, templates, reportDir, embed, md, html, caption, description, mdOut, htmlOut, s.ToMarkOptions());
 
-        // 設定に頼らない版(画面を出さない出力 --export と自動テストで使う)。marks が null なら既定の印(丸・矢印・枠)
+        // marks が null なら既定の印(丸・矢印・枠)を使用する。
         public static void Export(string templateDir, string sessionDir, IList<string> templates, string reportDir, bool embed,
-            bool md, bool html, string caption, string description, List<string> mdOut, List<string> htmlOut, MarkOptions marks = null)
-        {
-            var rendered = ReportGenerator.Render(new ReportGenerator.Options
+            bool md, bool html, string caption, string description, List<string> mdOut, List<string> htmlOut, MarkOptions marks = null) =>
+            ReportExporter.Write(new ReportGenerator.Options
             {
-                SessionDir = sessionDir,
-                Templates = templates,
-                TemplateDir = templateDir,
-                ReportDir = string.IsNullOrWhiteSpace(reportDir) ? null : reportDir,
-                EmbedImages = embed,
-                Marks = marks ?? MarkOptions.Default(),
-
-                Caption = caption,
-                Description = description,
-            });
-            foreach (var r in rendered)
-            {
-                if (md)
-                {
-                    File.WriteAllText(r.Key, r.Value, new System.Text.UTF8Encoding(false));
-                    mdOut.Add(r.Key);
-                }
-                if (html) htmlOut.Add(HtmlExporter.Write(r.Key, r.Value));
-            }
-        }
+                SessionDir = sessionDir, Templates = templates, TemplateDir = templateDir,
+                ReportDir = string.IsNullOrWhiteSpace(reportDir) ? null : reportDir, EmbedImages = embed, Marks = marks ?? MarkOptions.Default(),
+                Caption = caption, Description = description,
+            }, md, html, mdOut, htmlOut);
 
         // save = true: 保存して md / HTML を出す(F12) / false: 捨てて待機に戻る。次の F9 で同じ対象を記録する(F11)
         void Finish(bool save)

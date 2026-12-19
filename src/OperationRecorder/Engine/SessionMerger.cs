@@ -101,21 +101,7 @@ namespace OpRec
             return rows;
         }
 
-        public static List<JsonObject> LoadEvents(string sessionDir)
-        {
-            string path = Path.Combine(sessionDir, "events.jsonl");
-            var list = new List<JsonObject>();
-            if (File.Exists(path))
-                foreach (var line in File.ReadAllLines(path, Encoding.UTF8))
-                    if (line.Trim().Length > 0) list.Add(JsonNode.Parse(line).AsObject());
-            // 報告書と同じ順(操作した時刻の順)
-            return list.OrderBy(e => Num(e["tMs"])).ThenBy(e => Num(e["seq"])).ToList();
-        }
-
-        static double Num(JsonNode n)
-        {
-            try { return n == null ? 0 : n.GetValue<double>(); } catch { return 0; }
-        }
+        public static List<JsonObject> LoadEvents(string sessionDir) => SessionEvents.Load(sessionDir);
 
         // 案のとおりにまとめて、新しい記録フォルダを outRoot の中に作る。作ったフォルダのパスを返す
         public static string Merge(string dirA, string dirB, IList<Row> plan, string outRoot)
@@ -143,7 +129,7 @@ namespace OpRec
                 string srcDir = fromA ? dirA : dirB;
                 var src = fromA ? a[r.A] : b[r.B];
                 var e = JsonNode.Parse(src.ToJsonString()).AsObject();
-                long oldSeq = (long)Num(src["seq"]);
+                long oldSeq = (long)SessionEvents.Number(src["seq"]);
                 seq++;
                 e["seq"] = seq;
                 e["tMs"] = seq * 1000L;   // まとめた順に並ぶように

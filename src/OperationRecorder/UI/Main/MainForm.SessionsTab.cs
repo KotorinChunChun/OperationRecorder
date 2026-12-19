@@ -294,7 +294,7 @@ namespace OperationRecorderApp
                 };
                 it.Target = ReportGenerator.TargetText(j);
                 string ev = Path.Combine(dir, "events.jsonl");
-                it.Steps = File.Exists(ev) ? File.ReadAllLines(ev, Encoding.UTF8).Count(l => l.Trim().Length > 0) : 0;
+                it.Steps = File.Exists(ev) ? File.ReadLines(ev, Encoding.UTF8).Count(line => !string.IsNullOrWhiteSpace(line)) : 0;
                 it.Outputs = Directory.GetFiles(dir, name + "_*.md").Concat(Directory.GetFiles(dir, name + "_*.html"))
                     .Select(Path.GetFileName).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
                 return it;
@@ -509,24 +509,44 @@ namespace OperationRecorderApp
         // 出力するフォルダ(指定が無ければ記録フォルダ)
         string SaveFolderOf(SessionItem it) => string.IsNullOrWhiteSpace(txtSesReportDir.Text) ? it.Dir : txtSesReportDir.Text.Trim();
 
+        ReportGenerator.Options SelectedReportOptions(SessionItem item)
+        {
+            var templates = CheckedTemplates(clbSesTemplates);
+            if (templates.Count == 0)
+            {
+                ShowInfo("出力するテンプレートを 1 つ以上選んでください。");
+                return null;
+            }
+            return new ReportGenerator.Options
+            {
+                SessionDir = item.Dir, TemplateDir = settings.EffectiveTemplateDir, Templates = templates,
+                ReportDir = txtSesReportDir.Text.Trim(), Caption = txtSesCaption.Text.Trim(),
+                Description = txtSesDescription.Text.Trim(), Marks = settings.ToMarkOptions(),
+            };
+        }
+
+        void OpenGeneratedReports(IEnumerable<string> outputs)
+        {
+            statusLabel.Text = "出力しました: " + string.Join(", ", outputs.Select(Path.GetFileName));
+            foreach (var path in outputs) OpenPath(path);
+        }
+
         // html = true なら HTML、false なら Markdown で出力し、出力したものをすぐ開く
         void GenerateForSelected(bool html)
         {
             var it = SelectedSession;
             if (it == null) return;
-            var tpl = CheckedTemplates(clbSesTemplates);
-            if (tpl.Count == 0) { ShowInfo("出力するテンプレートを 1 つ以上選んでください。"); return; }
+            var options = SelectedReportOptions(it);
+            if (options == null) return;
+            options.EmbedImages = rbSesEmbed.Checked;
             try
             {
                 Cursor = Cursors.WaitCursor;
                 var mds = new List<string>();
                 var htmls = new List<string>();
-                RecordingController.Export(settings, it.Dir, tpl, txtSesReportDir.Text.Trim(), rbSesEmbed.Checked, !html, html,
-                    txtSesCaption.Text.Trim(), txtSesDescription.Text.Trim(), mds, htmls);
-                var outs = html ? htmls : mds;
+                ReportExporter.Write(options, !html, html, mds, htmls);
                 RefreshSessions(it.Dir);
-                statusLabel.Text = "出力しました: " + string.Join(", ", outs.Select(Path.GetFileName));
-                foreach (var o in outs) OpenPath(o);
+                OpenGeneratedReports(html ? htmls : mds);
             }
             catch (Exception ex) { ShowWarning("出力できませんでした: " + ex.Message); }
             finally { Cursor = Cursors.Default; }
@@ -535,14 +555,8 @@ namespace OperationRecorderApp
         {
             var it = SelectedSession;
             if (it == null || documentExporting) return;
-            var templates = CheckedTemplates(clbSesTemplates);
-            if (templates.Count == 0) { ShowInfo("出力するテンプレートを 1 つ以上選んでください。"); return; }
-            var options = new ReportGenerator.Options
-            {
-                SessionDir = it.Dir, TemplateDir = settings.EffectiveTemplateDir, Templates = templates,
-                ReportDir = txtSesReportDir.Text.Trim(), Caption = txtSesCaption.Text.Trim(),
-                Description = txtSesDescription.Text.Trim(), Marks = settings.ToMarkOptions()
-            };
+            var options = SelectedReportOptions(it);
+            if (options == null) return;
             var pandoc = txtPandocPath.Text.Trim();
             documentExporting = true;
             pageSessions.Enabled = false;
@@ -551,8 +565,7 @@ namespace OperationRecorderApp
             {
                 var outputs = await Task.Run(() => new DocumentExporter(pdf, !pdf, pandoc).Export(options));
                 if (IsDisposed) return;
-                statusLabel.Text = "出力しました: " + string.Join(", ", outputs.Select(Path.GetFileName));
-                foreach (var path in outputs) OpenPath(path);
+                OpenGeneratedReports(outputs);
             }
             catch (Exception ex)
             {

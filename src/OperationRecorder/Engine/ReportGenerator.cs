@@ -1,19 +1,18 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using static OpRec.SessionEvents;
 
 namespace OpRec
 {
     // 記録フォルダ(session.json + events.jsonl + img\)を、テンプレートに当てはめて操作報告書(md)にする。
     // New-OperationReport.ps1(スキル)と OperationRecorder アプリの両方がこのクラスを使う。
-    public static class ReportGenerator
+    public static partial class ReportGenerator
     {
         public sealed class Options
         {
@@ -48,13 +47,7 @@ namespace OpRec
         {
             string sessionDir = Path.GetFullPath(o.SessionDir);
             var session = JsonNode.Parse(File.ReadAllText(Path.Combine(sessionDir, "session.json"), Encoding.UTF8)).AsObject();
-            var events = new List<JsonObject>();
-            string eventsPath = Path.Combine(sessionDir, "events.jsonl");
-            if (File.Exists(eventsPath))
-                foreach (var line in File.ReadAllLines(eventsPath, Encoding.UTF8))
-                    if (line.Trim().Length > 0) events.Add(JsonNode.Parse(line).AsObject());
-            // 入力の手順はフォーカスアウトで確定するので、保存順ではなく操作した時刻の順に並べる
-            events = events.OrderBy(e => Num(e["tMs"])).ThenBy(e => Num(e["seq"])).ToList();
+            var events = SessionEvents.Load(sessionDir);
 
             var templates = new List<string>();
             foreach (var t in o.Templates ?? new string[0])
@@ -167,9 +160,7 @@ namespace OpRec
         {
             var e = JsonNode.Parse(line) as JsonObject;
             if (e == null) return "";
-            string headline, body, action, inputText;
-            ComposeTexts(e, out headline, out body, out action, out inputText);
-            return headline;
+            return ComposeTexts(e, InputLines(e["input"] as JsonObject)).Headline;
         }
 
         public static List<StepInfo> ListSteps(string sessionDir) => ListSteps(sessionDir, restrictImagePaths: false);
@@ -178,12 +169,7 @@ namespace OpRec
         {
             sessionDir = Path.GetFullPath(sessionDir);
             var session = JsonNode.Parse(File.ReadAllText(Path.Combine(sessionDir, "session.json"), Encoding.UTF8)).AsObject();
-            var events = new List<JsonObject>();
-            string eventsPath = Path.Combine(sessionDir, "events.jsonl");
-            if (File.Exists(eventsPath))
-                foreach (var line in File.ReadAllLines(eventsPath, Encoding.UTF8))
-                    if (line.Trim().Length > 0) events.Add(JsonNode.Parse(line).AsObject());
-            events = events.OrderBy(e => Num(e["tMs"])).ThenBy(e => Num(e["seq"])).ToList();
+            var events = SessionEvents.Load(sessionDir);
             if (restrictImagePaths)
                 foreach (var entry in events)
                 {
@@ -340,7 +326,7 @@ namespace OpRec
             if (kind == "wheel")
             {
                 var wh = e["wheel"] as JsonObject;
-                long notches = (long)Num(wh?["notches"]);
+                long notches = (long)Number(wh?["notches"]);
                 return TargetPhrase(uia) + "でマウスホイールを" + (Str(wh?["direction"]) == "up" ? "上" : "下") + "に回します" +
                        (notches > 1 ? "(" + notches + " 目盛り)" : "") + "。";
             }
@@ -353,68 +339,11 @@ namespace OpRec
             return null;
         }
 
-        // marks が null でなければ、画像に印を合成する。参照(Link)なら <出力先>\<記録フォルダ名>_marked\ に書き、そこを指す
-        static string ImageLink(JsonObject img, string alt, string sessionDir, string outDir, bool embed, MarkSpec marks, MarkOptions options)
-        {
-            string abs = Path.Combine(sessionDir, Str(img["file"]));
-            if (marks != null && !marks.IsEmpty && options != null && options.Any && File.Exists(abs))
-            {
-                using (var bmp = new Bitmap(new MemoryStream(File.ReadAllBytes(abs))))
-                using (var canvas = new Bitmap(bmp.Width, bmp.Height, PixelFormat.Format24bppRgb))
-                {
-                    using (var g = Graphics.FromImage(canvas))
-                    {
-                        g.DrawImage(bmp, 0, 0, bmp.Width, bmp.Height);
-                        MarkPainter.Draw(g, canvas.Size, marks, options);
-                    }
-                    if (embed)
-                        using (var ms = new MemoryStream())
-                        {
-                            canvas.Save(ms, ImageFormat.Png);
-                            return "![" + alt + "](data:image/png;base64," + Convert.ToBase64String(ms.ToArray()) + ")";
-                        }
-                    string dir = Path.Combine(outDir, Path.GetFileName(sessionDir.TrimEnd('\\', '/')) + "_marked");
-                    Directory.CreateDirectory(dir);
-                    abs = Path.Combine(dir, Path.GetFileName(abs));
-                    canvas.Save(abs, ImageFormat.Png);
-                }
-            }
-            if (embed) return "![" + alt + "](data:image/png;base64," + Convert.ToBase64String(File.ReadAllBytes(abs)) + ")";
-            string rel = Path.GetRelativePath(outDir, abs).Replace('\\', '/');
-            if (Regex.IsMatch(rel, @"\s")) rel = "<" + rel + ">";
-            return "![" + alt + "](" + rel + ")";
-        }
-
-        static void CheckImagePath(JsonNode node, string sessionDir, bool allowMissing = false)
-        {
-            if (node == null) return;
-            string file = Str(node["file"]);
-            if (string.IsNullOrWhiteSpace(file) || Path.IsPathRooted(file) || file.Contains(':'))
-                throw new IOException("記録フォルダ外の画像は出力できません。");
-            string path = Path.GetFullPath(Path.Combine(sessionDir, file));
-            string root = Path.TrimEndingDirectorySeparator(sessionDir);
-            if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(Path.GetExtension(path), ".png", StringComparison.OrdinalIgnoreCase))
-                throw new IOException("記録フォルダ内のPNGだけを出力できます。");
-            for (; !string.Equals(path, root, StringComparison.OrdinalIgnoreCase); path = Path.GetDirectoryName(path))
-                if ((!allowMissing || File.Exists(path) || Directory.Exists(path)) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("リンク先の画像は出力できません。");
-        }
 
         static string Xy(JsonNode p) { var o = p as JsonObject; return o == null ? null : "[" + Raw(o["x"]) + ", " + Raw(o["y"]) + "]"; }
         static string Xywh(JsonNode r) { var o = r as JsonObject; return o == null ? null : "[" + Raw(o["x"]) + ", " + Raw(o["y"]) + ", " + Raw(o["w"]) + ", " + Raw(o["h"]) + "]"; }
         static string Tf(JsonNode b) { return b == null ? null : (Bool(b) ? "true" : "false"); }
 
-        static Dictionary<string, object> ImageModel(JsonNode node, string alt, string sessionDir, string outDir, bool embed, MarkSpec marks = null, MarkOptions options = null)
-        {
-            var img = node as JsonObject;
-            if (img == null) return null;
-            return new Dictionary<string, object>
-            {
-                { "file", Str(img["file"]) }, { "image", ImageLink(img, alt, sessionDir, outDir, embed, marks, options) }, { "offsetMs", Value(img["offsetMs"]) },
-                { "offsetBasis", Str(img["offsetBasis"]) }, { "area", Xywh(img["area"]) }, { "masked", Tf(img["masked"]) },
-            };
-        }
 
         // ---------- ステップ記録ツール(PSR)形式の情報 ----------
 
@@ -452,7 +381,6 @@ namespace OpRec
             return string.Join(", ", list.Where(x => x.Length > 0));
         }
 
-        static List<string> inputLines0(JsonObject e) => InputLines(e["input"] as JsonObject);
 
         // ステップ記録ツールの「User left click on "X (ボタン)" in "ウィンドウ"」に当たる 1 行
         static string PsrText(JsonObject e, List<string> inputLines)
@@ -490,62 +418,18 @@ namespace OpRec
             return iso != null && DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.None, out t) ? t.ToString("yyyy/MM/dd HH:mm:ss.fff") : iso;
         }
 
-        // ---------- 画像の並べ方 ----------
-
-        // 操作前と操作後が同じ画面か。記録時に比べた結果(imagesSame)があればそれを使い、無い(古い記録)ときはファイルを比べる
-        static bool ImagesSame(JsonObject e, string sessionDir)
-        {
-            var v = e["imagesSame"] as JsonValue;
-            bool b;
-            if (v != null && v.TryGetValue(out b)) return b;
-            try
-            {
-                string fa = Path.Combine(sessionDir, Str(e["before"]?["file"]) ?? "");
-                string fb = Path.Combine(sessionDir, Str(e["after"]?["file"]) ?? "");
-                if (!File.Exists(fa) || !File.Exists(fb)) return false;
-                return File.ReadAllBytes(fa).AsSpan().SequenceEqual(File.ReadAllBytes(fb));
-            }
-            catch { return false; }
-        }
-
-        // 画像の部分の md。layout = side / vertical / before / after、merge = 同じ画面なので 1 枚にまとめる
-        static string ImagesBlock(string layout, Dictionary<string, object> before, Dictionary<string, object> after, bool merge)
-        {
-            string b = before?["image"] as string, a = after?["image"] as string;
-            if (b == null && a == null) return "";
-            layout = (layout ?? "side").ToLowerInvariant();
-            // 1 枚にまとめるのは 2 枚並べる並べ方(左右・縦)のときだけ。片方だけの並べ方は、もともと 1 枚なのでそのまま
-            if (merge && b != null && a != null && layout != "before" && layout != "after") return "**操作前・操作後(画面の変化なし):**\n\n" + b.Replace(" 操作前](", " 操作前・操作後](");   // 1 枚で両方を表す画像(HTML の切り替えでは、どちらの表示でも出す)
-            switch (layout)
-            {
-                case "before":
-                    return b ?? "";
-                case "after":
-                    return a ?? "";
-                case "vertical":
-                    {
-                        var parts = new List<string>();
-                        if (b != null) parts.Add("**操作前:**\n\n" + b);
-                        if (a != null) parts.Add("**操作後:**\n\n" + a);
-                        return string.Join("\n\n", parts);
-                    }
-                default:   // side: 左右に並べる(片方しか無いときは、その 1 枚だけ)
-                    if (b != null && a != null) return "| 操作前 | 操作後 |\n| --- | --- |\n| " + b + " | " + a + " |";
-                    return b != null ? "**操作前:**\n\n" + b : "**操作後:**\n\n" + a;
-            }
-        }
 
         // 手順の見出し・本文(自動で作る文章)
-        static void ComposeTexts(JsonObject e, out string headline, out string body, out string action, out string inputText)
+        static (string Headline, string Body, string Action, string InputText) ComposeTexts(JsonObject e, List<string> inputLines)
         {
-            var inputLines = InputLines(e["input"] as JsonObject);
-            action = ActionSentence(e);
-            headline = action ?? (inputLines.Count > 0 ? inputLines[0] : "");   // 手動キャプチャ(Ctrl+Shift)は見出しの文を付けない
+            string action = ActionSentence(e);
+            string headline = action ?? (inputLines.Count > 0 ? inputLines[0] : "");   // 手動キャプチャ(Ctrl+Shift)は見出しの文を付けない
             headline = Regex.Replace(headline, "。$", "").Replace("次の内容を入力します", "入力します");
-            inputText = string.Join("\n", inputLines);
+            string inputText = string.Join("\n", inputLines);
             // 見出しと同じ文を本文で繰り返さない。入力を伴う手順だけ、入力 → 操作の順に本文で書く
-            body = action != null && inputLines.Count > 0 ? inputText + "\n\n" + action
+            string body = action != null && inputLines.Count > 0 ? inputText + "\n\n" + action
                  : action == null && inputLines.Count > 1 ? inputText : "";
+            return (headline, body, action, inputText);
         }
 
         // 操作前後テンプレート用。共通の見出しや保存済みの手直しは変更しない。
@@ -565,6 +449,27 @@ namespace OpRec
             return ScreenName(e["window"] as JsonObject) + "の" + headline;
         }
 
+        static Dictionary<string, object> UiaModel(JsonObject uia)
+        {
+            if (uia == null) return null;
+            var anc = new List<object>();
+            var arr = uia["ancestors"] as JsonArray;
+            if (arr != null)
+                for (int i = arr.Count - 1; i >= 0; i--)
+                {
+                    var a = arr[i] as JsonObject;
+                    if (a == null) continue;
+                    anc.Add(new Dictionary<string, object> { { "controlType", Str(a["controlType"]) }, { "name", Str(a["name"]) }, { "automationId", Str(a["automationId"]) }, { "className", Str(a["className"]) } });
+                }
+            return new Dictionary<string, object>
+            {
+                { "controlType", Str(uia["controlType"]) }, { "localizedControlType", Str(uia["localizedControlType"]) }, { "name", Str(uia["name"]) }, { "automationId", Str(uia["automationId"]) },
+                { "className", Str(uia["className"]) }, { "frameworkId", Str(uia["frameworkId"]) }, { "isEnabled", Tf(uia["isEnabled"]) },
+                { "isOffscreen", Tf(uia["isOffscreen"]) },
+                { "boundsInWindow", Xywh(uia["boundsInWindow"]) }, { "ancestors", anc },
+            };
+        }
+
         static Dictionary<string, object> BuildModel(JsonObject session, List<JsonObject> events, string sessionDir, string outDir, Options o)
         {
             var steps = new List<object>();
@@ -574,14 +479,15 @@ namespace OpRec
             foreach (var e in events)
             {
                 n++;
-                string headline, body, action, inputText;
-                ComposeTexts(e, out headline, out body, out action, out inputText);
+                var inp = e["input"] as JsonObject;
+                var inputLines = InputLines(inp);
+                var (headline, body, action, inputText) = ComposeTexts(e, inputLines);
+                long sequence = (long)Number(e["seq"]);
                 string bodyWithoutNarration = body;
-                if (narration.TryGetValue((long)Num(e["seq"]), out var spoken))
+                if (narration.TryGetValue(sequence, out var spoken))
                     body = string.IsNullOrEmpty(body) ? spoken : body + "\n\n" + spoken;
                 string originalHeadline = headline, originalBody = body;
-                JsonObject ed;
-                bool edited = edits.TryGetValue((long)Num(e["seq"]), out ed);
+                bool edited = edits.TryGetValue(sequence, out var ed);
                 if (edited)
                 {
                     if (ed["headline"] != null) headline = Str(ed["headline"]);
@@ -591,28 +497,8 @@ namespace OpRec
                 var win = e["window"] as JsonObject;
                 var uia = e["uia"] as JsonObject;
                 var w32 = e["win32"] as JsonObject;
-                var inp = e["input"] as JsonObject;
 
-                object uiaModel = null;
-                if (uia != null)
-                {
-                    var anc = new List<object>();
-                    var arr = uia["ancestors"] as JsonArray;
-                    if (arr != null)
-                        for (int i = arr.Count - 1; i >= 0; i--)
-                        {
-                            var a = arr[i] as JsonObject;
-                            if (a == null) continue;
-                            anc.Add(new Dictionary<string, object> { { "controlType", Str(a["controlType"]) }, { "name", Str(a["name"]) }, { "automationId", Str(a["automationId"]) }, { "className", Str(a["className"]) } });
-                        }
-                    uiaModel = new Dictionary<string, object>
-                    {
-                        { "controlType", Str(uia["controlType"]) }, { "localizedControlType", Str(uia["localizedControlType"]) }, { "name", Str(uia["name"]) }, { "automationId", Str(uia["automationId"]) },
-                        { "className", Str(uia["className"]) }, { "frameworkId", Str(uia["frameworkId"]) }, { "isEnabled", Tf(uia["isEnabled"]) },
-                        { "isOffscreen", Tf(uia["isOffscreen"]) },
-                        { "boundsInWindow", Xywh(uia["boundsInWindow"]) }, { "ancestors", anc },
-                    };
-                }
+                var uiaModel = UiaModel(uia);
 
                 // 操作前の画像に描く印(画像に印を描かずに保存した記録だけ。合成した記録の古い記録から来た手順は marksBaked)
                 var beforeMarks = Str(session["marks"]) == "output" && !Bool(e["marksBaked"]) ? MarkSpec.FromEvent(e, e["before"] as JsonObject) : null;
@@ -624,30 +510,23 @@ namespace OpRec
                 var beforeModel = ImageModel(e["before"], "手順 " + n + " 操作前", sessionDir, outDir, o.EmbedImages, beforeMarks, o.Marks);
                 var afterModel = ImageModel(e["after"], "手順 " + n + " 操作後", sessionDir, outDir, o.EmbedImages);
                 bool same = beforeModel != null && afterModel != null && ImagesSame(e, sessionDir);
+                var layouts = ImageLayouts(beforeModel, afterModel, same);
                 steps.Add(new Dictionary<string, object>
                 {
                     { "number", (long)n }, { "headline", headline },
                     { "screenHeadline", ScreenHeadline(e, headline, edited && ed["headline"] != null) },
                     { "actionSentence", action }, { "inputText", inputText }, { "body", body },
-                    { "bodyWithoutNarration", bodyWithoutNarration }, { "startMs", Math.Max(0L, (long)Num(e["tMs"])) },
+                    { "bodyWithoutNarration", bodyWithoutNarration }, { "startMs", Math.Max(0L, (long)Number(e["tMs"])) },
                     { "narration", spoken }, { "editedBody", Str(ed?["body"]) },
                     { "originalHeadline", originalHeadline }, { "originalBody", originalBody }, { "edited", edited },
-                    { "uiElements", UiElements(uia) }, { "psrText", PsrText(e, inputLines0(e)) }, { "timeText", TimeText(Str(e["time"])) },
+                    { "uiElements", UiElements(uia) }, { "psrText", PsrText(e, inputLines) }, { "timeText", TimeText(Str(e["time"])) },
                     { "windowTitle", win != null ? Str(win["title"]) : null },
                     { "hasImages", e["before"] is JsonObject || e["after"] is JsonObject },
                     { "imagesSame", same },
                     { "beforeMarkSpec", beforeMarks },
                     // 画像の並べ方はテンプレートが選ぶ(例: {{images.side}})。imagesBlock は以前のテンプレートとの互換用で、images.side と同じ
-                    { "images", new Dictionary<string, object>
-                        {
-                            { "side", ImagesBlock("side", beforeModel, afterModel, false) },
-                            { "vertical", ImagesBlock("vertical", beforeModel, afterModel, false) },
-                            { "before", ImagesBlock("before", beforeModel, afterModel, false) },
-                            { "after", ImagesBlock("after", beforeModel, afterModel, false) },
-                            { "sideMerged", ImagesBlock("side", beforeModel, afterModel, same) },
-                            { "verticalMerged", ImagesBlock("vertical", beforeModel, afterModel, same) },
-                        } },
-                    { "imagesBlock", ImagesBlock("side", beforeModel, afterModel, false) },
+                    { "images", layouts },
+                    { "imagesBlock", layouts["side"] },
                     { "before", beforeModel },
                     { "after", afterModel },
                     { "seq", Value(e["seq"]) }, { "kind", Str(e["kind"]) }, { "button", Str(e["button"]) }, { "key", Str(e["key"]) }, { "time", Str(e["time"]) },
@@ -722,12 +601,6 @@ namespace OpRec
             return null;
         }
 
-        static double Num(JsonNode n)
-        {
-            var v = n as JsonValue;
-            double d;
-            return v != null && v.TryGetValue(out d) ? d : 0;
-        }
 
         static bool Bool(JsonNode n)
         {

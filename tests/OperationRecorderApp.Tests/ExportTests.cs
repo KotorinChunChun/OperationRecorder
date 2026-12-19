@@ -17,6 +17,24 @@ namespace OperationRecorderApp.Tests
         static string TemplateDir => Path.Combine(AppContext.BaseDirectory, "templates");
 
         [Fact]
+        public void 記録一覧と合成は同時刻を連番順に揃え空行を無視する()
+        {
+            var path = Path.Combine(s.Dir, "events.jsonl");
+            var sample = JsonNode.Parse(File.ReadLines(path).First());
+            string Entry(int sequence, int time)
+            {
+                sample["seq"] = sequence;
+                sample["tMs"] = time;
+                return sample.ToJsonString();
+            }
+            File.WriteAllLines(path, new[] { Entry(2, 100), "  ", Entry(3, 50), Entry(1, 100) });
+
+            long[] expected = [3, 1, 2];
+            Assert.Equal(expected, SessionMerger.LoadEvents(s.Dir).Select(e => e["seq"].GetValue<long>()));
+            Assert.Equal(expected, ReportGenerator.ListSteps(s.Dir).Select(step => step.Seq));
+        }
+
+        [Fact]
         public void AI手順書に操作時の画面と要素の状態を出力する()
         {
             string path = Path.Combine(s.Dir, "events.jsonl");

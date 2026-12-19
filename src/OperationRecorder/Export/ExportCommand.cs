@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text;
 using OpRec;
 
@@ -107,36 +106,29 @@ namespace OperationRecorderApp
             var mds = new List<string>();
             var htmls = new List<string>();
             var converter = o.Pdf || o.Docx ? new DocumentExporter(o.Pdf, o.Docx, o.PandocPath) : null;
+            ReportGenerator.Options CreateOptions() => new()
+            {
+                SessionDir = session, TemplateDir = tplDir, Templates = o.Templates, ReportDir = o.OutDir,
+                Caption = o.Caption, Description = o.Description, Marks = o.Marks,
+            };
             if (o.Md || o.Html)
-                RecordingController.Export(tplDir, session, o.Templates, o.OutDir == null ? null : Path.GetFullPath(o.OutDir),
-                    o.Embed, o.Md, o.Html, o.Caption, o.Description, mds, htmls, o.Marks);
+            {
+                var webOptions = CreateOptions();
+                webOptions.ReportDir = o.OutDir == null ? null : Path.GetFullPath(o.OutDir);
+                webOptions.EmbedImages = o.Embed;
+                webOptions.Marks ??= MarkOptions.Default();
+                ReportExporter.Write(webOptions, o.Md, o.Html, mds, htmls);
+            }
             var files = mds.Concat(htmls).ToList();
-            if (converter != null)
-                files.AddRange(converter.Export(new ReportGenerator.Options
-                {
-                    SessionDir = session, TemplateDir = tplDir, Templates = o.Templates, ReportDir = o.OutDir,
-                    Caption = o.Caption, Description = o.Description, Marks = o.Marks,
-                }));
+            if (converter != null) files.AddRange(converter.Export(CreateOptions()));
             return files;
         }
 
-        [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
-        [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int n);
-
-        // 標準出力・標準エラーの準備。WinExe なので、リダイレクトされていなければ呼び出し元のコンソールにつなぐ。
-        // リダイレクトされているとき(テスト・パイプ)は UTF-8 で書く(既定のままだと日本語のパスが CP932 になる)
-        static void SetUpConsole()
-        {
-            if (GetStdHandle(-11) == IntPtr.Zero) { AttachConsole(-1); return; }
-            var utf8 = new UTF8Encoding(false);
-            Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
-            Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
-        }
 
         // exe から呼ぶ入口
         public static int Execute(string[] args)
         {
-            SetUpConsole();
+            CommandConsole.Prepare(keepAttachedEncoding: true);
             var o = Parse(args, out string error);
             if (o == null)
             {
