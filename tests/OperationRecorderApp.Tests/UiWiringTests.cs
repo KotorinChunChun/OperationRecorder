@@ -20,6 +20,63 @@ namespace OperationRecorderApp.Tests
     public sealed class UiWiringTests
     {
         [Fact]
+        public void 複数手順の未保存文章を保持し記録を変えず出力する()
+        {
+            RunSta(() => WithMain((form, sample, interaction) =>
+            {
+                SelectSession(form, sample);
+                var steps = Named<ListBox>(form, "lbSteps");
+                var head = Named<TextBox>(form, "txtStepHeadline");
+                var body = Named<TextBox>(form, "txtStepBody");
+                string events = File.ReadAllText(Path.Combine(sample.Dir, "events.jsonl"));
+                head.Text = "確認中の見出し";
+                body.Text = "未確定の本文\r\n続き";
+                steps.SelectedIndex = 1;
+                body.Text = "二番目の説明";
+                steps.SelectedIndex = 0;
+                Assert.Equal("確認中の見出し", head.Text);
+                Assert.Equal("未確定の本文\r\n続き", body.Text);
+                Assert.Contains("未保存", steps.Items[1].ToString());
+                Assert.NotNull(form.ManagementStopBlockReason);
+                SelectUserTemplate(form);
+                Named<RadioButton>(form, "rbSesEmbed").Checked = true;
+                Click(Named<Button>(form, "btnOutMd"));
+                Click(Named<Button>(form, "btnOutHtml"));
+                Assert.Equal(2, interaction.Opened.Count);
+                foreach (var path in interaction.Opened)
+                {
+                    string text = File.ReadAllText(path);
+                    Assert.Contains("確認中の見出し", text);
+                    Assert.Contains("未確定の本文", text);
+                    Assert.Contains("二番目の説明", text);
+                }
+                var options = (ReportGenerator.Options)Invoke(form, "SelectedReportOptions", Field<object>(form, "displayedSession"));
+                options.EmbedImages = options.RestrictImagePaths = true;
+                body.Text = "次の編集";
+                var document = HtmlExporter.ToDocumentHtml(ReportGenerator.Render(options).Single().Value);
+                Assert.Contains("未確定の本文", document);
+                Assert.DoesNotContain("次の編集", document);
+                Assert.Equal(events, File.ReadAllText(Path.Combine(sample.Dir, "events.jsonl")));
+                Assert.False(File.Exists(Path.Combine(sample.Dir, "edits.json")));
+                Click(Named<Button>(form, "btnSaveStep"));
+                Assert.Equal("次の編集", ReportGenerator.ListSteps(sample.Dir)[0].Body);
+                Assert.NotNull(form.ManagementStopBlockReason);
+                steps.SelectedIndex = 1;
+                Assert.Equal("二番目の説明", body.Text);
+                Click(Named<Button>(form, "btnResetStep"));
+                Assert.Null(form.ManagementStopBlockReason);
+                Assert.Empty(interaction.Messages);
+            }));
+        }
+
+        static void SelectUserTemplate(MainForm form)
+        {
+            var templates = Named<CheckedListBox>(form, "clbSesTemplates");
+            for (int i = 0; i < templates.Items.Count; i++)
+                templates.SetItemChecked(i, ((OutputChoices.TemplateItem)templates.Items[i]).Name == "user");
+        }
+
+        [Fact]
         public void 撮影規則とタイミング表示マーカー出力設定を画面から保存して復元する()
         {
             RunSta(() => WithMain((form, sample, interaction) =>

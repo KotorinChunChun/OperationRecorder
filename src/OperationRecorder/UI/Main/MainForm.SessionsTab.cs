@@ -32,16 +32,34 @@ namespace OperationRecorderApp
         bool documentExporting;
         List<ReportGenerator.StepInfo> currentSteps = new List<ReportGenerator.StepInfo>();
 
+        // 記録を切り替える前に未保存チェックを行う。連番は手順の削除後も変わらない。
+        sealed record StepDraft(string Headline, string Body)
+        {
+            public (string Headline, string Body) Changes(ReportGenerator.StepInfo step)
+            {
+                string head = Headline.Trim();
+                string body = Normalize(Body);
+                return (head == (step.OriginalHeadline ?? "") ? null : head,
+                    body == Normalize(step.OriginalBody) ? null : body);
+            }
+
+            public bool Matches(ReportGenerator.StepInfo step) =>
+                Headline.Trim() == (step.Headline ?? "").Trim() && Normalize(Body) == Normalize(step.Body);
+
+            static string Normalize(string text) => (text ?? "").Replace("\r\n", "\n").Trim();
+        }
+
+        readonly Dictionary<long, StepDraft> stepDrafts = new();
+        bool updatingStepEditor;
+
         bool HasUnsavedSessionEdits
         {
             get
             {
                 var session = displayedSession ?? SelectedSession;
-                var step = SelectedStep;
-                return session != null && (txtSesCaption.Text.Trim() != (session.Caption ?? "").Trim() ||
-                    txtSesDescription.Text.Trim() != (session.Description ?? "").Trim()) ||
-                    step != null && (txtStepHeadline.Text.Trim() != (step.Headline ?? "").Trim() ||
-                    txtStepBody.Text.Replace("\r\n", "\n").Trim() != (step.Body ?? "").Replace("\r\n", "\n").Trim());
+                return stepDrafts.Count > 0 || session != null &&
+                    (txtSesCaption.Text.Trim() != (session.Caption ?? "").Trim() ||
+                    txtSesDescription.Text.Trim() != (session.Description ?? "").Trim());
             }
         }
 
@@ -181,6 +199,8 @@ namespace OperationRecorderApp
             editor.Controls.Add(new Label { Text = "本文", AutoSize = true, Margin = new Padding(3, 7, 3, 3) }, 0, 1);
             txtStepBody = new TextBox { Dock = DockStyle.Fill, Name = "txtStepBody", Multiline = true, Height = 54, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true };
             editor.Controls.Add(txtStepBody, 1, 1);
+            txtStepHeadline.TextChanged += (_, _) => TrackStepDraft();
+            txtStepBody.TextChanged += (_, _) => TrackStepDraft();
             btnRegenerateBody = new Button { Text = "再生成…", AccessibleName = "音声から本文を再生成", AutoSize = true, Anchor = AnchorStyles.Top };
             btnRegenerateBody.Click += async (_, _) => await RegenerateStepBody();
             editor.Controls.Add(btnRegenerateBody, 2, 1);
@@ -304,6 +324,7 @@ namespace OperationRecorderApp
 
         void ClearSessionDetail()
         {
+            stepDrafts.Clear();
             displayedSession = null;
             lblSesInfo.Text = lvSessions.SelectedItems.Count > 1
                 ? lvSessions.SelectedItems.Count + "件の記録を選択中です。「選択した記録を合成…」でまとめられます。個別の編集・削除・出力は1件を選んでください。"
@@ -320,8 +341,9 @@ namespace OperationRecorderApp
         {
             if (restoringSessionSelection || refreshingSessionList) return;
             var it = SelectedSession;
-            if (displayedSession != null && it?.Dir != displayedSession.Dir && HasUnsavedSessionEdits)
+            if (displayedSession != null && HasUnsavedSessionEdits)
             {
+                if (it?.Dir == displayedSession.Dir) return;
                 // 複数選択へ移ると詳細欄が消えるため、先に未保存の文章を保護する。
                 restoringSessionSelection = true;
                 try
@@ -349,19 +371,54 @@ namespace OperationRecorderApp
             try { currentSteps = ReportGenerator.ListSteps(it.Dir); }
             catch (Exception ex) { currentSteps = new List<ReportGenerator.StepInfo>(); lblSesInfo.Text += "\n(手順を読めませんでした: " + ex.Message + ")"; }
             foreach (var st in currentSteps)
-                lbSteps.Items.Add("手順 " + st.Number + ". " + (string.IsNullOrEmpty(st.Headline) ? "(画面キャプチャ)" : st.Headline) + (st.Edited ? "  ✎" : ""));
+                lbSteps.Items.Add(StepLabel(st));
             if (lbSteps.Items.Count > 0) lbSteps.SelectedIndex = Math.Max(0, Math.Min(selectIndex, lbSteps.Items.Count - 1));
             else { SetPictures(null, null); EnableStepEditor(false); }
         }
 
+        string StepLabel(ReportGenerator.StepInfo step)
+        {
+            stepDrafts.TryGetValue(step.Seq, out var draft);
+            string title = draft?.Headline ?? step.Headline;
+            return "手順 " + step.Number + ". " + (string.IsNullOrEmpty(title) ? "(画面キャプチャ)" : title)
+                + (draft != null ? "  * 未保存" : step.Edited ? "  ✎" : "");
+        }
+
+        void TrackStepDraft()
+        {
+            if (updatingStepEditor || SelectedStep is not { } step) return;
+            var draft = new StepDraft(txtStepHeadline.Text, txtStepBody.Text);
+            if (draft.Matches(step)) stepDrafts.Remove(step.Seq);
+            else stepDrafts[step.Seq] = draft;
+            // 選択行の文字列更新でもSelectedIndexChangedが発生する。
+            updatingStepEditor = true;
+            try
+            {
+                string label = StepLabel(step);
+                if (!Equals(lbSteps.SelectedItem, label)) lbSteps.Items[lbSteps.SelectedIndex] = label;
+                UpdateStepMarker(step);
+            }
+            finally { updatingStepEditor = false; }
+        }
+
+        void UpdateStepMarker(ReportGenerator.StepInfo step) =>
+            lblStepEdited.Text = stepDrafts.ContainsKey(step.Seq) ? "* 未保存" : step.Edited ? "✎ 手直し済み" : "";
+
         void ShowSelectedStep()
         {
+            if (updatingStepEditor) return;
             var st = SelectedStep;
             if (st == null) { EnableStepEditor(false); SetPictures(null, null); lblStepInfo.Text = ""; return; }
             EnableStepEditor(true);
-            txtStepHeadline.Text = st.Headline ?? "";
-            txtStepBody.Text = (st.Body ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
-            lblStepEdited.Text = st.Edited ? "✎ 手直し済み" : "";
+            stepDrafts.TryGetValue(st.Seq, out var draft);
+            updatingStepEditor = true;
+            try
+            {
+                txtStepHeadline.Text = draft?.Headline ?? st.Headline ?? "";
+                txtStepBody.Text = draft?.Body ?? (st.Body ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
+                UpdateStepMarker(st);
+            }
+            finally { updatingStepEditor = false; }
             // 記録した値(ステップ記録ツールと同じ項目)
             var info = new List<string> { "日時: " + st.TimeText + (st.Screen != null ? "   座標: 画面 " + st.Screen + " / ウィンドウ内 " + st.PointInWindow : "") + (string.IsNullOrEmpty(st.ClassName) ? "" : "   クラス名: " + st.ClassName) };
             info.Add("画面: " + st.WindowTitle);
@@ -409,12 +466,10 @@ namespace OperationRecorderApp
                 if (reset) ReportGenerator.SaveStepEdit(it.Dir, st.Seq, null, null);
                 else
                 {
-                    string head = txtStepHeadline.Text.Trim();
-                    string body = txtStepBody.Text.Replace("\r\n", "\n").Trim();
-                    ReportGenerator.SaveStepEdit(it.Dir, st.Seq,
-                        head == (st.OriginalHeadline ?? "") ? null : head,
-                        body == (st.OriginalBody ?? "").Trim() ? null : body);
+                    var edit = new StepDraft(txtStepHeadline.Text, txtStepBody.Text).Changes(st);
+                    ReportGenerator.SaveStepEdit(it.Dir, st.Seq, edit.Headline, edit.Body);
                 }
+                stepDrafts.Remove(st.Seq);
                 ReloadSteps(index);
                 statusLabel.Text = reset ? "手順 " + st.Number + " を自動の文章に戻しました。" : "手順 " + st.Number + " の文章を保存しました。「出力する」で md / HTML に反映されます。";
             }
@@ -433,6 +488,7 @@ namespace OperationRecorderApp
             {
                 SetPictures(null, null);   // 表示中の画像を手放してから消す
                 SessionEditor.DeleteStep(it.Dir, st.Seq, interaction.RecycleFile);
+                stepDrafts.Remove(st.Seq);
                 RefreshSessions(it.Dir);
                 ReloadSteps(index);
                 statusLabel.Text = "手順 " + st.Number + " を削除しました。「出力する」で md / HTML に反映されます。";
@@ -509,6 +565,18 @@ namespace OperationRecorderApp
         // 出力するフォルダ(指定が無ければ記録フォルダ)
         string SaveFolderOf(SessionItem it) => string.IsNullOrWhiteSpace(txtSesReportDir.Text) ? it.Dir : txtSesReportDir.Text.Trim();
 
+        Dictionary<long, JsonObject> SnapshotDrafts()
+        {
+            var result = new Dictionary<long, JsonObject>();
+            foreach (var step in currentSteps)
+                if (stepDrafts.TryGetValue(step.Seq, out var draft))
+                {
+                    var edit = draft.Changes(step);
+                    result[step.Seq] = ReportGenerator.StepEdit(edit.Headline, edit.Body);
+                }
+            return result;
+        }
+
         ReportGenerator.Options SelectedReportOptions(SessionItem item)
         {
             var templates = CheckedTemplates(clbSesTemplates);
@@ -522,6 +590,7 @@ namespace OperationRecorderApp
                 SessionDir = item.Dir, TemplateDir = settings.EffectiveTemplateDir, Templates = templates,
                 ReportDir = txtSesReportDir.Text.Trim(), Caption = txtSesCaption.Text.Trim(),
                 Description = txtSesDescription.Text.Trim(), Marks = settings.ToMarkOptions(),
+                Drafts = SnapshotDrafts(),
             };
         }
 

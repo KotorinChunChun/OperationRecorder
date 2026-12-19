@@ -25,6 +25,7 @@ namespace OpRec
             public bool RestrictImagePaths; // 外部変換へ渡す画像は記録フォルダ内の通常ファイルに限る
             public string Caption;          // null なら session.json の caption
             public string Description;      // null なら session.json の description
+            internal IReadOnlyDictionary<long, JsonObject> Drafts; // 出力時点の手直し。空の項目は自動文に戻す。
             // 操作前の画像に合成する印(ポインタ・丸・矢印・枠)。記録の画像には描かずに保存しているので、ここで描く。
             // 印を描いて保存していた古い記録(session.json に "marks": "output" が無い)には描かない
             public MarkOptions Marks = MarkOptions.Default();
@@ -147,12 +148,18 @@ namespace OpRec
             var steps = root["steps"] as JsonObject;
             if (steps == null) { steps = new JsonObject(); root["steps"] = steps; }
             string key = seq.ToString(CultureInfo.InvariantCulture);
-            var entry = new JsonObject();
-            if (headline != null) entry["headline"] = headline;
-            if (body != null) entry["body"] = body;
+            var entry = StepEdit(headline, body);
             if (entry.Count == 0) steps.Remove(key); else steps[key] = entry;
             var opts = new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
             File.WriteAllText(path, root.ToJsonString(opts), new UTF8Encoding(false));
+        }
+
+        internal static JsonObject StepEdit(string headline, string body)
+        {
+            var entry = new JsonObject();
+            if (headline != null) entry["headline"] = headline;
+            if (body != null) entry["body"] = body;
+            return entry;
         }
 
         // events.jsonl の 1 行から、自動で作る見出しを返す(アプリの撮影ログ表示用)
@@ -470,6 +477,12 @@ namespace OpRec
         {
             var steps = new List<object>();
             var edits = LoadEdits(sessionDir);
+            if (o.Drafts != null)
+                foreach (var (seq, draft) in o.Drafts)
+                {
+                    if (draft.Count == 0) edits.Remove(seq);
+                    else edits[seq] = draft;
+                }
             var narration = SessionTranscript.ByStep(sessionDir, events);
             int n = 0;
             foreach (var e in events)
