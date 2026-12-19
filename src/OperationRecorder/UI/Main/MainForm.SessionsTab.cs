@@ -352,24 +352,45 @@ namespace OperationRecorderApp
                 return;
             }
             if (it == null) { ClearSessionDetail(); return; }
+            bool sameSession = string.Equals(displayedSession?.Dir, it.Dir, StringComparison.OrdinalIgnoreCase);
             displayedSession = it;
             EnableSessionButtons(true);
             lblSesInfo.Text = "撮影モード: " + it.Mode + " / 対象: " + it.Target;   // 日時・名前・手順数は左の一覧で分かるので出さない
             txtSesCaption.Text = it.Caption;
             txtSesDescription.Text = it.Description;
-            ReloadSteps(0);
+            ReloadSteps(sameSession ? lbSteps.SelectedIndex : -1);
         }
 
         void ReloadSteps(int selectIndex)
         {
             var it = SelectedSession;
-            lbSteps.Items.Clear();
-            try { currentSteps = ReportGenerator.ListSteps(it.Dir); }
-            catch (Exception ex) { currentSteps = new List<ReportGenerator.StepInfo>(); lblSesInfo.Text += "\n(手順を読めませんでした: " + ex.Message + ")"; }
-            foreach (var st in currentSteps)
-                lbSteps.Items.Add(StepLabel(st));
-            if (lbSteps.Items.Count > 0) lbSteps.SelectedIndex = Math.Max(0, Math.Min(selectIndex, lbSteps.Items.Count - 1));
-            else { SetPictures(null, null); EnableStepEditor(false); }
+            // 同じ記録では表示順が変わっても連番を追う。消えた行は次の行、末尾ならその前を選ぶ。
+            int topIndex = selectIndex < 0 ? 0 : lbSteps.TopIndex;
+            long? selected = selectIndex < 0 ? null : SelectedStep?.Seq;
+            long? top = selectIndex < 0 ? null : currentSteps.ElementAtOrDefault(topIndex)?.Seq;
+            int RestoreIndex(long? seq, int fallback)
+            {
+                int index = seq.HasValue ? currentSteps.FindIndex(step => step.Seq == seq.Value) : -1;
+                return index >= 0 ? index : Math.Clamp(fallback, 0, currentSteps.Count - 1);
+            }
+
+            lbSteps.BeginUpdate();
+            try
+            {
+                lbSteps.Items.Clear();
+                try { currentSteps = ReportGenerator.ListSteps(it.Dir); }
+                catch (Exception ex) { currentSteps = new List<ReportGenerator.StepInfo>(); lblSesInfo.Text += "\n(手順を読めませんでした: " + ex.Message + ")"; }
+                foreach (var st in currentSteps) lbSteps.Items.Add(StepLabel(st));
+                if (currentSteps.Count == 0)
+                {
+                    SetPictures(null, null);
+                    EnableStepEditor(false);
+                    return;
+                }
+                lbSteps.SelectedIndex = RestoreIndex(selected, selectIndex);
+            }
+            finally { lbSteps.EndUpdate(); }
+            lbSteps.TopIndex = RestoreIndex(top, topIndex);
         }
 
         string StepLabel(ReportGenerator.StepInfo step)
@@ -387,12 +408,14 @@ namespace OperationRecorderApp
             if (draft.Matches(step)) stepDrafts.Remove(step.Seq);
             else stepDrafts[step.Seq] = draft;
             // 選択行の文字列更新でもSelectedIndexChangedが発生する。
+            int top = lbSteps.TopIndex;
             updatingStepEditor = true;
             try
             {
                 string label = StepLabel(step);
                 if (!Equals(lbSteps.SelectedItem, label)) lbSteps.Items[lbSteps.SelectedIndex] = label;
                 UpdateStepMarker(step);
+                if (top >= 0 && lbSteps.TopIndex != top) lbSteps.TopIndex = top;
             }
             finally { updatingStepEditor = false; }
         }
@@ -485,8 +508,14 @@ namespace OperationRecorderApp
                 SetPictures(null, null);   // 表示中の画像を手放してから消す
                 SessionEditor.DeleteStep(it.Dir, st.Seq, interaction.RecycleFile);
                 stepDrafts.Remove(st.Seq);
-                RefreshSessions(it.Dir);
-                ReloadSteps(index);
+                if (HasUnsavedSessionEdits)
+                {
+                    // 他の手順や記録名の下書きを残したまま件数と手順だけを更新する。
+                    ReloadSteps(index);
+                    it.Steps = currentSteps.Count;
+                    lvSessions.SelectedItems[0].SubItems[2].Text = it.Steps.ToString();
+                }
+                else RefreshSessions(it.Dir);
                 statusLabel.Text = "手順 " + st.Number + " を削除しました。「出力する」で md / HTML に反映されます。";
             }
             catch (Exception ex) { ShowWarning("削除できませんでした: " + ex.Message); }
@@ -611,7 +640,7 @@ namespace OperationRecorderApp
                 var htmls = new List<string>();
                 var sharing = new ImageSharing();
                 ReportExporter.Write(options, !html, html, mds, htmls, sharing);
-                RefreshSessions(it.Dir);
+                if (!HasUnsavedSessionEdits) RefreshSessions(it.Dir);
                 OpenGeneratedReports(html ? htmls : mds, sharing.Message);
             }
             catch (Exception ex) { ShowWarning("出力できませんでした: " + ex.Message); }

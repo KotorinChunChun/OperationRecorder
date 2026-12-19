@@ -19,6 +19,84 @@ namespace OperationRecorderApp.Tests
     [Collection("管理画面の隔離設定")]
     public sealed class UiWiringTests
     {
+        [Fact]
+        public void 長い記録を更新保存出力しても閲覧位置を維持し削除時は隣へ移る()
+        {
+            RunSta(() => WithMain((form, sample, interaction) =>
+            {
+                SelectSession(form, sample);
+                var path = Path.Combine(sample.Dir, "events.jsonl");
+                var entry = JsonNode.Parse(File.ReadLines(path).First());
+                entry.AsObject().Remove("before");
+                entry.AsObject().Remove("after");
+                string Event(int seq)
+                {
+                    entry["seq"] = seq;
+                    entry["tMs"] = seq * 100;
+                    return entry.ToJsonString();
+                }
+                File.WriteAllLines(path, Enumerable.Range(1, 100).Select(Event));
+                Invoke(form, "RefreshSessions", sample.Dir);
+                SelectUserTemplate(form);
+                var list = Named<ListBox>(form, "lbSteps");
+                _ = list.Handle;
+                list.SelectedIndex = 79;
+                list.TopIndex = 78;
+                int top = list.TopIndex;
+                Assert.True(top > 0);
+                void Check(long seq, int first)
+                {
+                    Assert.Equal(seq, Field<List<ReportGenerator.StepInfo>>(form, "currentSteps")[list.SelectedIndex].Seq);
+                    Assert.Equal(first, list.TopIndex);
+                }
+                Named<TextBox>(form, "txtStepBody").Text = "確認済み";
+                Check(80, top);
+                Click(Named<Button>(form, "btnSaveStep"));
+                Check(80, top);
+                Click(Named<Button>(form, "btnOutMd"));
+                Check(80, top);
+                Click(Named<Button>(form, "btnOutHtml"));
+                Check(80, top);
+                Named<TextBox>(form, "txtSesCaption").Text = "改訂";
+                Click(Named<Button>(form, "btnSaveMeta"));
+                Check(80, top);
+                // 先頭のイベントがなくなっても、同じ番号の手順を追う。
+                File.WriteAllLines(path, Enumerable.Range(2, 99).Select(Event));
+                Invoke(form, "RefreshSessions", sample.Dir);
+                Check(80, top - 1);
+                interaction.Answers.Enqueue(DialogResult.Yes);
+                Click(Named<Button>(form, "btnDeleteStep"));
+                Check(81, top - 1);
+                list.SelectedIndex = list.Items.Count - 1;
+                interaction.Answers.Enqueue(DialogResult.Yes);
+                Click(Named<Button>(form, "btnDeleteStep"));
+                Assert.Equal(list.Items.Count - 1, list.SelectedIndex);
+                Assert.Equal(2, interaction.Opened.Count);
+            }));
+        }
+
+        [Fact]
+        public void 別の手順を削除しても下書きを正しい手順に保持する()
+        {
+            RunSta(() => WithMain((form, sample, interaction) =>
+            {
+                SelectSession(form, sample);
+                var list = Named<ListBox>(form, "lbSteps");
+                var body = Named<TextBox>(form, "txtStepBody");
+                list.SelectedIndex = 2;
+                body.Text = "三番目の下書き";
+                list.SelectedIndex = 1;
+                interaction.Answers.Enqueue(DialogResult.Yes);
+                Click(Named<Button>(form, "btnDeleteStep"));
+                Assert.Equal(3, list.Items.Count);
+                Assert.Equal(1, list.SelectedIndex);
+                Assert.Equal("三番目の下書き", body.Text);
+                Click(Named<Button>(form, "btnSaveStep"));
+                Assert.Equal("三番目の下書き", ReportGenerator.ListSteps(sample.Dir)[1].Body);
+                Assert.Null(form.ManagementStopBlockReason);
+            }));
+        }
+
         [Theory]
         [InlineData(true, "単独ファイル")]
         [InlineData(false, "画像の同梱")]
