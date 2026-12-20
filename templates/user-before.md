@@ -19,12 +19,20 @@
 {{#each steps}}
 ## 手順 {{number}}.{{#if headline}} {{headline}}{{#endif}}
 
+{{#if waitConditionText}}
+{{waitConditionText}}
+
+{{#endif}}
 {{#if body}}
 {{body}}
 
 {{#endif}}
 {{#if windowTitle}}
 **画面:** {{windowTitle}}
+
+{{#endif}}
+{{#if operationContextText}}
+{{operationContextText}}
 
 {{#endif}}
 {{#if images.before}}

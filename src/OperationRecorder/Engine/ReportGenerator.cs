@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static OpRec.SessionEvents;
@@ -25,7 +26,7 @@ namespace OpRec
             public bool RestrictImagePaths; // 外部変換へ渡す画像は記録フォルダ内の通常ファイルに限る
             public string Caption;          // null なら session.json の caption
             public string Description;      // null なら session.json の description
-            internal IReadOnlyDictionary<long, JsonObject> Drafts; // 出力時点の手直し。空の項目は自動文に戻す。
+            internal IReadOnlyDictionary<long, JsonObject> Drafts = null; // 出力時点の手直し。空の項目は自動文に戻す。
             // 操作前の画像に合成する印(ポインタ・丸・矢印・枠)。記録の画像には描かずに保存しているので、ここで描く。
             // 印を描いて保存していた古い記録(session.json に "marks": "output" が無い)には描かない
             public MarkOptions Marks = MarkOptions.Default();
@@ -473,6 +474,61 @@ namespace OpRec
             };
         }
 
+        static string OperationContextText(JsonObject context)
+        {
+            if (context == null) return null;
+            var notes = new List<string>();
+            AddState("window", "ウィンドウ");
+            AddState("control", "コントロール");
+            if (Value(context["sincePreviousInputMs"]) is long gap && gap >= 0)
+                notes.Add($"前の対象内入力から {gap} ms");
+            return notes.Count == 0 ? null : "操作時の観測　" + string.Join("。", notes) + "。";
+
+            void AddState(string key, string label)
+            {
+                if (context[key] is not JsonObject state) return;
+                var labels = new List<string>();
+                AddFlag("isEnabled", "有効", "無効");
+                AddFlag("isVisible", "表示", "非表示");
+                if (key == "window")
+                {
+                    AddFlag("isForeground", "前面", "非前面");
+                    if (Bool(state["isMinimized"])) labels.Add("最小化");
+                }
+                else AddFlag("hasFocus", "フォーカスあり", "フォーカスなし");
+                if (labels.Count == 0) return;
+                notes.Add(label + "は" + string.Join("・", labels) + LatestChangeText(context[key + "Changes"] as JsonArray));
+
+                void AddFlag(string name, string yes, string no)
+                {
+                    if (Value(state[name]) is bool flag) labels.Add(flag ? yes : no);
+                }
+            }
+        }
+
+        static string LatestChangeText(JsonArray changes)
+        {
+            if (changes == null || changes.Count == 0 || changes[^1] is not JsonObject latest ||
+                Value(latest["elapsedToInputMs"]) is not long elapsed || elapsed < 0) return "";
+
+            var from = latest["from"] as JsonObject;
+            var to = latest["to"] as JsonObject;
+            var differences = new List<string>();
+            AddDifference("isEnabled", "有効", "無効");
+            AddDifference("isVisible", "表示", "非表示");
+            AddDifference("isForeground", "前面", "非前面");
+            AddDifference("hasFocus", "フォーカスあり", "フォーカスなし");
+            AddDifference("isMinimized", "最小化", "非最小化");
+            string description = differences.Count == 0 ? "状態変化" : string.Join("・", differences);
+            return $"（{description}を観測してから {elapsed} ms）";
+
+            void AddDifference(string name, string yes, string no)
+            {
+                if (Value(from?[name]) is bool before && Value(to?[name]) is bool after && before != after)
+                    differences.Add((before ? yes : no) + "→" + (after ? yes : no));
+            }
+        }
+
         static Dictionary<string, object> BuildModel(JsonObject session, List<JsonObject> events, string sessionDir, string outDir, Options o)
         {
             var steps = new List<object>();
@@ -484,6 +540,7 @@ namespace OpRec
                     else edits[seq] = draft;
                 }
             var narration = SessionTranscript.ByStep(sessionDir, events);
+            var waits = WaitConditionReport.Load(sessionDir, events);
             int n = 0;
             foreach (var e in events)
             {
@@ -508,6 +565,8 @@ namespace OpRec
                 var w32 = e["win32"] as JsonObject;
 
                 var uiaModel = UiaModel(uia);
+                var operationContext = e["operationContext"] as JsonObject;
+                waits.TryGetValue(sequence, out var wait);
 
                 // 操作前の画像に描く印(画像に印を描かずに保存した記録だけ。合成した記録の古い記録から来た手順は marksBaked)
                 var beforeMarks = Str(session["marks"]) == "output" && !Bool(e["marksBaked"]) ? MarkSpec.FromEvent(e, e["before"] as JsonObject) : null;
@@ -526,6 +585,10 @@ namespace OpRec
                     { "screenHeadline", ScreenHeadline(e, headline, edited && ed["headline"] != null) },
                     { "actionSentence", action }, { "inputText", inputText }, { "body", body },
                     { "bodyWithoutNarration", bodyWithoutNarration }, { "startMs", Math.Max(0L, (long)Number(e["tMs"])) },
+                    { "operationContextText", wait == null ? OperationContextText(operationContext) : null },
+                    { "operationContextJson", operationContext?.ToJsonString() },
+                    { "waitConditionText", wait?.Statistics.UserText(wait.Definition) },
+                    { "waitConditionJson", wait == null ? null : JsonSerializer.Serialize(wait, WaitConditionEvaluator.Json) },
                     { "narration", spoken }, { "editedBody", Str(ed?["body"]) },
                     { "originalHeadline", originalHeadline }, { "originalBody", originalBody }, { "edited", edited },
                     { "uiElements", UiElements(uia) }, { "psrText", PsrText(e, inputLines) }, { "timeText", TimeText(Str(e["time"])) },

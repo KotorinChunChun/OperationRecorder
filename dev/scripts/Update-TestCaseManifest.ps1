@@ -57,7 +57,7 @@ $classFeature = @{
     PasswordLayoutRectangleTests='F-EVIDENCE'; WindowGraphRevisionSourceTests='F-EVIDENCE'
     ExternalEvidenceSessionTests = 'F-EVIDENCE'; ExternalEvidenceProcessTests = 'F-EVIDENCE'
     ExternalEvidencePowerShellTests = 'F-EVIDENCE'; ExternalEvidenceCompatibilityTests = 'F-EVIDENCE'; ExternalEvidenceNativeTests = 'F-EVIDENCE'
-    WindowChangeTests = 'F-WINDOW'; WindowObservationTests = 'F-WINDOW'
+    WindowChangeTests = 'F-WINDOW'; WindowObservationTests = 'F-WINDOW'; WaitConditionTests = 'F-WINDOW'
     AppSettingsTests = 'F-SETTINGS'; TargetSettingsTests = 'F-SETTINGS'; TargetRulesTests = 'F-TARGET'
     CaptureRulesTests = 'F-INPUT'; WheelRulesTests = 'F-INPUT'; ImageCompareTests = 'F-INPUT'
     HotkeyTests = 'F-HOTKEY'; UiTextsTests = 'F-HOTKEY'; OverlayProximityTests = 'F-OVERLAY'
@@ -78,6 +78,9 @@ $classFeature = @{
 function Get-FeatureId([string]$ClassName, [string]$MethodName) {
     if ($ClassName -eq 'UiWiringTests') {
         switch -Regex ($MethodName) {
+            '^出力後に実際|^独自テンプレートと複数出力' { return 'F-EXPORT' }
+            '^複数手順の未保存|^別の手順を削除' { return 'F-SESSION-EDIT' }
+            '^長い記録を更新' { return 'F-SESSION-LIST' }
             '^撮影規則' { return 'F-SETTINGS' }; '^各撮影モード' { return 'F-TARGET' }
             '^出力しない形式|^保存後に指定' { return 'F-EXPORT' }; '^操作キー' { return 'F-HOTKEY' }
             '^記録名解説|^保存出力' { return 'F-SESSION-EDIT' }; '^手順削除|^記録削除' { return 'F-SESSION-DELETE' }

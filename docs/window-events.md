@@ -41,8 +41,26 @@
 
 リプレイ変換では独立した観測を対象画面の`wait`へ変換する。タスクバーからのアプリ起動操作は自動生成しないため、起動が必要ならconfigの起動手順や実行前の準備へ明示する。関連付いた操作の後に別ウィンドウが表示された場合、その画像を操作元の座標で照合せず、後画像の自動条件から除外する。遷移先の待機・画像条件が必要ならconfigへ明示する。
 
+## 操作直前の状態と時間
+
+0.1.18以降の手動記録では、クリック、ドラッグ、ホイール、キー、文字入力の手順に、取得できた状態と経過を `operationContext` として保存する。操作直前に対象と一致した Win32 のウィンドウとコントロールについて、有効・表示・最小化・前面・フォーカスと観測時刻を記録する。値が変わったことを確認した観測は、対象ごとに直近8件まで含める。文字入力をまとめた手順では、確認できた最初の打鍵を基準にする。
+
+| `events.jsonl` の各操作内のフィールド | 内容 |
+|---|---|
+| `operationContext.inputMs` | 記録開始から入力直前までの経過（ms） |
+| `operationContext.sincePreviousInputMs` | 前に観測した対象内入力から今回の入力までの時間（ms）。最初の入力では省略 |
+| `operationContext.window` / `operationContext.control` | 入力直前に確認した状態と、その観測時刻 `observedMs` |
+| `operationContext.windowChanges` / `operationContext.controlChanges` | 各変化の観測時刻 `observedMs`、入力までの時間 `elapsedToInputMs`、変化前後の状態 `from` と `to`。古い順に並ぶ |
+| `uia.observedMs` | 既存のUI Automation要素の状態を読んだ時刻。入力の後になることがある |
+
+例えば記録開始から1812 msでボタンの有効化を観測し、2322 msでクリックした場合、その変化の `elapsedToInputMs` は510となる。変化を観測した時刻と入力時刻が同じミリ秒なら値は0。変化の履歴を確認できなければ配列ごと省略する。
+
+前の入力からの時間には、利用者が操作しなかった時間も含まれる。変化からの時間は観測時刻を起点とし、アプリが準備完了した時刻までは特定できない。対象や時刻を確認できなければ該当項目を省略する。専用のWin32ウィンドウハンドルを持たない要素は、UI Automationでの観測時点の情報を使う。ユーザー向け手順書に状態と時間の要約、AI向け手順書に詳細を出力する。
+
 ## 検知方式と確認範囲
 
 Windowsの[SetWinEventHook](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook)で、[前面変更・表示・破棄の通知](https://learn.microsoft.com/en-us/windows/win32/winauto/event-constants)を受け取る。コールバックで重い処理をせず、振り分け側で対象判定・情報取得・記録を行う。
 
 CLIでの検証方法は[テスト手順](testing.md)を参照。専用fixture試験ではWinEventの実通知を受け取ることを確認する。タスクバーやAlt+Tabの実入力と、外部アプリごとの動作は別に確認する。
+
+手動記録から待ち条件を確認し、手順書へ反映する手順と読み取り専用の判定契約は[待ち条件](wait-conditions.md)を参照。
